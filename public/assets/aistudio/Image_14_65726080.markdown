@@ -1,0 +1,219 @@
+---
+name: BreatheWise AI
+colors:
+  surface: '#faf8ff'
+  surface-dim: '#d2d9f4'
+  surface-bright: '#faf8ff'
+  surface-container-lowest: '#ffffff'
+  surface-container-low: '#f2f3ff'
+  surface-container: '#eaedff'
+  surface-container-high: '#e2e7ff'
+  surface-container-highest: '#dae2fd'
+  on-surface: '#131b2e'
+  on-surface-variant: '#3c4a42'
+  inverse-surface: '#283044'
+  inverse-on-surface: '#eef0ff'
+  outline: '#6c7a71'
+  outline-variant: '#bbcabf'
+  surface-tint: '#006c49'
+  primary: '#006c49'
+  on-primary: '#ffffff'
+  primary-container: '#10b981'
+  on-primary-container: '#00422b'
+  inverse-primary: '#4edea3'
+  secondary: '#3c6658'
+  on-secondary: '#ffffff'
+  secondary-container: '#beedd9'
+  on-secondary-container: '#426d5d'
+  tertiary: '#00668a'
+  on-tertiary: '#ffffff'
+  tertiary-container: '#19aee8'
+  on-tertiary-container: '#003e55'
+  error: '#ba1a1a'
+  on-error: '#ffffff'
+  error-container: '#ffdad6'
+  on-error-container: '#93000a'
+  primary-fixed: '#6ffbbe'
+  primary-fixed-dim: '#4edea3'
+  on-primary-fixed: '#002113'
+  on-primary-fixed-variant: '#005236'
+  secondary-fixed: '#beedd9'
+  secondary-fixed-dim: '#a3d0be'
+  on-secondary-fixed: '#002117'
+  on-secondary-fixed-variant: '#234e40'
+  tertiary-fixed: '#c4e7ff'
+  tertiary-fixed-dim: '#7bd0ff'
+  on-tertiary-fixed: '#001e2c'
+  on-tertiary-fixed-variant: '#004c69'
+  background: '#faf8ff'
+  on-background: '#131b2e'
+  surface-variant: '#dae2fd'
+typography:
+  display-hero:
+    fontFamily: Plus Jakarta Sans
+    fontSize: 56px
+    fontWeight: '700'
+    lineHeight: 64px
+    letterSpacing: -0.03em
+  display-hero-mobile:
+    fontFamily: Plus Jakarta Sans
+    fontSize: 40px
+    fontWeight: '700'
+    lineHeight: 48px
+    letterSpacing: -0.02em
+  headline-lg:
+    fontFamily: Plus Jakarta Sans
+    fontSize: 32px
+    fontWeight: '700'
+    lineHeight: 40px
+    letterSpacing: -0.02em
+  headline-lg-mobile:
+    fontFamily: Plus Jakarta Sans
+    fontSize: 26px
+    fontWeight: '700'
+    lineHeight: 34px
+    letterSpacing: -0.015em
+  headline-md:
+    fontFamily: Plus Jakarta Sans
+    fontSize: 22px
+    fontWeight: '600'
+    lineHeight: 30px
+    letterSpacing: -0.01em
+  headline-sm:
+    fontFamily: Plus Jakarta Sans
+    fontSize: 18px
+    fontWeight: '600'
+    lineHeight: 24px
+  body-lg:
+    fontFamily: Inter
+    fontSize: 16px
+    fontWeight: '400'
+    lineHeight: 24px
+  body-md:
+    fontFamily: Inter
+    fontSize: 14px
+    fontWeight: '400'
+    lineHeight: 20px
+  body-sm:
+    fontFamily: Inter
+    fontSize: 12px
+    fontWeight: '400'
+    lineHeight: 16px
+  label-lg:
+    fontFamily: Inter
+    fontSize: 14px
+    fontWeight: '600'
+    lineHeight: 20px
+    letterSpacing: 0.01em
+  label-md:
+    fontFamily: Inter
+    fontSize: 12px
+    fontWeight: '600'
+    lineHeight: 16px
+    letterSpacing: 0.02em
+  label-sm:
+    fontFamily: Inter
+    fontSize: 11px
+    fontWeight: '600'
+    lineHeight: 14px
+    letterSpacing: 0.04em
+  metric-numeral:
+    fontFamily: Plus Jakarta Sans
+    fontSize: 48px
+    fontWeight: '800'
+    lineHeight: 52px
+    letterSpacing: -0.04em
+rounded:
+  sm: 0.25rem
+  DEFAULT: 0.5rem
+  md: 0.75rem
+  lg: 1rem
+  xl: 1.5rem
+  full: 9999px
+spacing:
+  gutter: 1rem
+  gutter-desktop: 1.5rem
+  margin: 1rem
+  margin-tablet: 1.5rem
+  margin-desktop: 2.5rem
+  space-xs: 0.25rem
+  space-sm: 0.5rem
+  space-md: 1rem
+  space-lg: 1.5rem
+  space-xl: 2rem
+---
+
+## Brand & Style
+The design system establishes a balance between clinical health accuracy and approachable eco-conscious intelligence. Built for mobile-first environmental diagnostics, it merges clean utilitarian data presentation with a serene, restorative visual tone.
+
+The aesthetic blends crisp Modernism with refined ambient Glassmorphism. Tactile, transparent surface cards allow atmospheric background data to register subconsciously without compromising scannability. High-contrast type hierarchy guarantees instantaneous readability for users checking local particulate matter and breathing safety outdoors. Interfaces must feel restorative, precise, and effortlessly protective.
+
+## Colors
+The palette captures atmospheric clarity, organic vitality, and authoritative environmental data.
+
+- **Primary (`#10B981`)**: Vibrant Emerald serves as the visual anchor, key interactive trigger, and universal signal for clean air and positive health indicators.
+- **Secondary (`#0D3B2E`)**: Deep Forest Green provides high-density foundational elements, primary brand anchors, and dark-surface card fills.
+- **Tertiary (`#38BDF8`)**: Sky/Cyan Blue expresses airflow, oxygenation levels, and secondary telemetry data.
+- **Neutral Surface & Text (`#0F172A`, `#F1F7F4`, `#FFFFFF`)**: Dark Slate Charcoal (`#0F172A`) delivers high-contrast typography, supported by crisp pure white (`#FFFFFF`) containers and Muted Sage tinting (`#F1F7F4`) for underlying page canvases.
+
+### Semantic AQI Status Tokens
+Air quality measurements rely on standardized, unshifted semantic tiers:
+- **Good (`#10B981`)**: Optimal breathing conditions.
+- **Moderate (`#F59E0B`)**: Acceptable air quality; minor sensitivity risk.
+- **Unhealthy for Sensitive Groups (`#F97316`)**: Compromised air for respiratory cohorts.
+- **Unhealthy (`#EF4444`)**: Acute danger; action or mask guidance triggered.
+
+## Typography
+The system employs an authoritative structural pairing: Plus Jakarta Sans for titles, summaries, and diagnostic numbers, complemented by Inter for body parameters, readings, and dense charts.
+
+- **Plus Jakarta Sans**: Infuses warmth and human approachability into medical and environmental statistics without losing geometric balance.
+- **Inter**: Maintains clarity across tabular pollution figures (PM2.5, PM10, O3, NO2) and navigational indicators.
+- **Metric Numeral**: Reserved specifically for AQI counters and thermal readings, ensuring the primary metric is legible at a quick glance on handheld devices.
+
+## Layout & Spacing
+The layout relies on a mobile-first, vertical card stack designed for single-thumb usage and scrollable atmospheric analysis.
+
+- **Grid Architecture**: Mobile viewports leverage a 4-column fluid structure with `1rem` margins and `1rem` gutters. Tablet expands to 8 columns, while desktop widens to 12 columns constrained to a max-width of `1200px`.
+- **Rhythm**: Component spacing strictly adheres to an 8pt increment model. Micro padding within telemetry chips uses `space-xs` and `space-sm`, component card interiors utilize `space-md` through `space-lg`, and major sections rely on `space-xl`.
+- **Screen Flow**: Handheld screens prioritize sticky contextual indicators at the top safe area, followed by a primary hero metrics cluster, modular diagnostic tiles, and fixed bottom navigation anchored clear of hardware home bars.
+
+## Elevation & Depth
+Depth conveys environmental transparency rather than physical weight. Glassmorphism and tinted ambient shadows mimic clean air layers.
+
+- **Level 0 (Base Canvas)**: Muted Sage (`#F1F7F4`), fully opaque, absorbing background content.
+- **Level 1 (Data Cards)**: Pure White (`#FFFFFF`) with 90% opacity and a `12px` background blur (`backdrop-filter: blur(12px)`). Outlined by a soft 1px border of `#0F172A` at 6% opacity. Casts a soft ambient shadow: `0 4px 20px -2px rgba(13, 59, 46, 0.05)`.
+- **Level 2 (Active Cards & Menus)**: Pure White with 96% opacity, backed by `blur(16px)`. Shadow: `0 10px 30px -4px rgba(13, 59, 46, 0.08)`.
+- **Level 3 (Modals & Overlays)**: Surface container at 100% white, bordered by a subtle emerald tint, casting an elevated directional spread: `0 20px 40px -8px rgba(15, 23, 42, 0.12)`.
+
+## Shapes
+Roundedness level `2` sets a balanced corner radius of `0.5rem` (8px) for buttons, text inputs, and chips. Larger containers, cards, and modal sheets scale to `rounded-lg` (`1rem` / 16px) and `rounded-xl` (`1.5rem` / 24px).
+
+This geometry pairs with the curves of Plus Jakarta Sans, softening the technical clinical nature of air monitoring and making data cards feel structured yet tactile. Indicator dots and quick status badges utilize full circular radiuses (`9999px`).
+
+## Components
+
+### Buttons
+- **Primary**: Solid Vibrant Emerald (`#10B981`) background, white text (`#FFFFFF`), `0.5rem` border-radius, minimum height 48px for accessible mobile tap areas. Focus and active states introduce a subtle scale transition (`0.98`) with a Deep Forest Green ring.
+- **Secondary**: Frosted Muted Sage with Deep Forest Green text (`#0D3B2E`) and a 1px border of `#10B981` at 20% opacity.
+- **Icon Buttons**: Circular or `0.5rem` rounded squares with `blur(8px)` frosted backgrounds for floating map-layer controls.
+
+### Cards & Atmospheric Gauges
+- Structured with Level 1 elevation, `1rem` corner rounding, and `space-md` internal padding.
+- Metric cards showcase a dual layout: numerical index top-left, semantic icon and alert pill top-right, and an inline sparkline graph at the base.
+
+### Status Chips & Pills
+- Fully rounded (`rounded-full`), height of 28px, featuring an 8px circular status light next to uppercase semantic labels (`label-sm`).
+- Dynamic background: Tinted 12% fill of the corresponding AQI status token (e.g., `#10B9811F` for Good, `#EF44441F` for Unhealthy).
+
+### Contextual Top Status Bar
+- Fixed directly below mobile status safe areas. Uses a frosted, semi-transparent container (`#FFFFFF` at 85% opacity with `backdrop-filter: blur(16px)`).
+- Contains location selector, current outdoor air snapshot pill, and live sync timestamp.
+
+### Bottom Navigation Bar
+- Fixed to mobile viewport base with high z-index.
+- Styled as an elevated floating dock or full-width frosted surface (`#FFFFFF` with `blur(20px)` and top border `1px solid rgba(15, 23, 42, 0.05)`).
+- 4 primary navigation slots: Air Quality, Map, Health Assistant, Profile. Active tab highlighted in vibrant emerald with a soft glowing under-dot.
+
+### Form Inputs & Checkboxes
+- **Inputs**: 48px height, `0.5rem` corners, white surface, subtle slate border (`#0F172A` at 12%), focused with an emerald halo (`#10B981` at 30%).
+- **Checkboxes & Radios**: 20px boxes, `4px` radius for checks, round for radios. Active state fills with `#10B981`, white iconography.

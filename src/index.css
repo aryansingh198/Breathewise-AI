@@ -1,0 +1,135 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-sans: "DM Sans", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-command-canvas: #050A18;
+  --color-command-surface: #0B132B;
+  --color-command-elevated: #101A36;
+  --color-electric-blue: #3B82F6;
+  --color-cyan-telemetry: #06B6D4;
+  --color-sky-accent: #38BDF8;
+  --color-purple-agent: #8B5CF6;
+  --color-emerald-live: #10B981;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: #050A18;
+    background-image:
+      radial-gradient(circle at 15% 10%, rgba(59, 130, 246, 0.14), transparent 40%),
+      radial-gradient(circle at 85% 15%, rgba(139, 92, 246, 0.12), transparent 42%),
+      radial-gradient(circle at 50% 90%, rgba(6, 182, 212, 0.08), transparent 45%);
+    color: #F8FAFC;
+    color-scheme: dark;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid #38BDF8;
+    outline-offset: 2px;
+  }
+}
+
+/* BreatheWise Dark Command Center Glass & Surface Elevations */
+.bw-card {
+  background-color: rgba(11, 19, 43, 0.78);
+  backdrop-filter: blur(14px);
+  border: 1px solid rgba(56, 189, 248, 0.16);
+  box-shadow: 0 10px 30px -6px rgba(2, 6, 23, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  transition: border-color 180ms ease, box-shadow 180ms ease, background-color 180ms ease;
+}
+
+.bw-card:hover {
+  border-color: rgba(56, 189, 248, 0.28);
+}
+
+.bw-card-elevated {
+  background-color: rgba(15, 25, 56, 0.88);
+  backdrop-filter: blur(16px);
+  border: 1px solid rgba(6, 182, 212, 0.28);
+  box-shadow: 0 18px 42px -10px rgba(2, 6, 23, 0.8), 0 0 28px -12px rgba(56, 189, 248, 0.22);
+}
+
+.bw-summit-banner {
+  background: linear-gradient(135deg, #09132E 0%, #0F234B 48%, #1C1B4B 100%);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  box-shadow: 0 20px 44px -12px rgba(2, 6, 23, 0.85), 0 0 36px -14px rgba(59, 130, 246, 0.35);
+}
+
+.bw-topbar {
+  background-color: rgba(5, 10, 24, 0.88);
+  backdrop-filter: blur(16px);
+  border-bottom: 1px solid rgba(56, 189, 248, 0.14);
+}
+
+/* Custom subtle scrollbars for dark command decks */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: #050A18;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(56, 189, 248, 0.24);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(56, 189, 248, 0.42);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@media print {
+  html, body {
+    background: #FFFFFF !important;
+    background-image: none !important;
+    color: #0F172A !important;
+    color-scheme: light !important;
+  }
+  .bw-print-hidden {
+    display: none !important;
+  }
+  .bw-card, .bw-card-elevated, .bw-summit-banner {
+    background: #FFFFFF !important;
+    background-image: none !important;
+    color: #0F172A !important;
+    border: 1px solid #CBD5E1 !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+  }
+  h1, h2, h3, h4, h5, strong, th {
+    color: #0F172A !important;
+  }
+  p, span, td, li, div, label {
+    color: #1E293B !important;
+  }
+  [class*="bg-slate-9"], [class*="bg-[#0"] {
+    background-color: #F8FAFC !important;
+    border-color: #CBD5E1 !important;
+  }
+}
+

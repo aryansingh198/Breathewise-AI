@@ -1,0 +1,6 @@
+{
+  "name": "BreatheWise AI",
+  "description": "Intelligent Urban Air Quality Assistant and Multi-Agent Environmental Intelligence Platform — Breathe Smarter. Live Better.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
