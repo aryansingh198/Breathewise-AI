@@ -44,6 +44,9 @@ const DEFAULT_HOUSEHOLD: HouseholdProfile = {
   alertsEnabled: true,
   alertAqiThreshold: 150,
   alertPm25Threshold: 60,
+  alertPm10Threshold: 100,
+  alertNo2Threshold: 80,
+  alertO3Threshold: 100,
   escalateForSensitive: true,
 };
 

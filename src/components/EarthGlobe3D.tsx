@@ -474,6 +474,8 @@ function populateMarkerGroup(
   const activeSphereGeo = new THREE.SphereGeometry(0.032, 16, 16);
   const ringGeo = new THREE.RingGeometry(0.04, 0.056, 24);
   const stationGeo = new THREE.OctahedronGeometry(0.014, 0);
+  const upVec = new THREE.Vector3(0, 1, 0);
+  const dirVec = new THREE.Vector3();
 
   for (const m of items) {
     if (!Number.isFinite(m.city.lat) || !Number.isFinite(m.city.lon)) continue;
@@ -483,11 +485,31 @@ function populateMarkerGroup(
         ? getCpcbStyling(getCpcbCategory(m.aqi)).colorHex
         : '#38BDF8';
 
+    // Subtle vertical AQI column stem proportional to CPCB NAQI severity
+    if (m.aqi !== null && m.aqi > 0) {
+      const colHeight = Math.max(0.022, Math.min(0.115, (m.aqi / 450) * 0.115));
+      const colGeo = new THREE.CylinderGeometry(0.0045, 0.007, colHeight, 8);
+      const colMat = new THREE.MeshBasicMaterial({
+        color: m.isSelected ? '#22D3EE' : colorHex,
+        transparent: true,
+        opacity: m.isSelected ? 0.92 : 0.72,
+      });
+      const colMesh = new THREE.Mesh(colGeo, colMat);
+      dirVec.copy(pos).normalize();
+      colMesh.position.copy(dirVec).multiplyScalar(1.005 + colHeight * 0.5);
+      colMesh.quaternion.setFromUnitVectors(upVec, dirVec);
+      colMesh.userData = { marker: m };
+      group.add(colMesh);
+    }
+
     const mat = new THREE.MeshBasicMaterial({
       color: m.isSelected ? '#22D3EE' : colorHex,
     });
+    const tipRadius = m.aqi !== null && m.aqi > 0
+      ? 1.008 + Math.max(0.022, Math.min(0.115, (m.aqi / 450) * 0.115))
+      : 1.014;
     const mesh = new THREE.Mesh(m.isSelected ? activeSphereGeo.clone() : baseSphereGeo.clone(), mat);
-    mesh.position.copy(pos);
+    mesh.position.copy(latLonToVector3(m.city.lat, m.city.lon, tipRadius));
     mesh.userData = { marker: m };
     group.add(mesh);
 
@@ -855,6 +877,7 @@ export function EarthGlobe3D({
   const requestRenderRef = useRef<(() => void) | null>(null);
   const isSoftwareGlRef = useRef(false);
   const lastLabelSyncRef = useRef(0);
+  const labelTimersRef = useRef<number[]>([]);
 
   // Project visible-hemisphere 3D geographic labels with collision avoidance
   const sync3DLabelsNow = useCallback((force = false) => {
@@ -1393,6 +1416,8 @@ export function EarthGlobe3D({
     return () => {
       cancelled = true;
       cancelAnimationFrame(initRaf);
+      labelTimersRef.current.forEach((id) => window.clearTimeout(id));
+      labelTimersRef.current = [];
       if (cleanupScene) cleanupScene();
     };
   }, [viewMode, mapMode === 'street', webglUnavailable]);
@@ -1437,7 +1462,8 @@ export function EarthGlobe3D({
     flyTargetRef.current = latLonToVector3(selectedCity.lat, selectedCity.lon, distance);
     requestRenderRef.current?.();
     if (!isSoftwareGlRef.current) {
-      setTimeout(() => sync3DLabelsRef.current(true), 220);
+      const tid = window.setTimeout(() => sync3DLabelsRef.current(true), 220);
+      labelTimersRef.current.push(tid);
     }
   }, [
     selectedCity.id,
@@ -1477,7 +1503,8 @@ export function EarthGlobe3D({
       flyTargetRef.current = nextPos;
     }
     requestRenderRef.current?.();
-    setTimeout(() => sync3DLabelsRef.current(true), 120);
+    const tid = window.setTimeout(() => sync3DLabelsRef.current(true), 120);
+    labelTimersRef.current.push(tid);
   }, [zoomTrigger, viewMode, mapMode, webglUnavailable]);
 
   // Update ZoomTier cleanly for 2D & OSM modes + compute 2D/OSM placed labels
@@ -1570,8 +1597,9 @@ export function EarthGlobe3D({
   const twoDFallback = (
     <div
       data-testid="globe-2d-fallback"
-      className="relative w-full h-full bg-[#030917] flex flex-col justify-between overflow-hidden rounded-xl select-none cursor-grab active:cursor-grabbing"
-      onMouseDown={(e) => {
+      className="relative w-full h-full bg-[#030917] flex flex-col justify-between overflow-hidden rounded-xl select-none cursor-grab active:cursor-grabbing touch-none"
+      onPointerDown={(e) => {
+        if ((e.target as HTMLElement).closest('g.cursor-pointer, polygon.cursor-pointer, button')) return;
         twoDPanDragRef.current = {
           active: true,
           startX: e.clientX,
@@ -1580,7 +1608,7 @@ export function EarthGlobe3D({
           startLon: twoDCenter.lon,
         };
       }}
-      onMouseMove={(e) => {
+      onPointerMove={(e) => {
         if (!twoDPanDragRef.current.active) return;
         const dx = e.clientX - twoDPanDragRef.current.startX;
         const dy = e.clientY - twoDPanDragRef.current.startY;
@@ -1591,11 +1619,15 @@ export function EarthGlobe3D({
           lat: Math.max(-80, Math.min(80, twoDPanDragRef.current.startLat + latDelta)),
         });
       }}
-      onMouseUp={() => {
+      onPointerUp={() => {
         twoDPanDragRef.current.active = false;
       }}
-      onMouseLeave={() => {
+      onPointerCancel={() => {
         twoDPanDragRef.current.active = false;
+      }}
+      onWheel={(e) => {
+        const factor = e.deltaY < 0 ? 1.18 : 0.85;
+        setTwoDZoom((z) => Math.max(1.0, Math.min(9.0, Number((z * factor).toFixed(2)))));
       }}
       onDoubleClick={() => {
         setTwoDZoom((z) => Math.min(9.0, Number((z * 1.55).toFixed(2))));
@@ -1819,8 +1851,9 @@ export function EarthGlobe3D({
     return (
       <div
         data-testid="osm-street-map"
-        className="relative w-full h-full bg-[#071124] overflow-hidden rounded-xl select-none cursor-grab active:cursor-grabbing"
-        onMouseDown={(e) => {
+        className="relative w-full h-full bg-[#071124] overflow-hidden rounded-xl select-none cursor-grab active:cursor-grabbing touch-none"
+        onPointerDown={(e) => {
+          if ((e.target as HTMLElement).closest('button')) return;
           osmDragRef.current = {
             active: true,
             startX: e.clientX,
@@ -1829,7 +1862,7 @@ export function EarthGlobe3D({
             startLon: osmCenter.lon,
           };
         }}
-        onMouseMove={(e) => {
+        onPointerMove={(e) => {
           if (!osmDragRef.current.active) return;
           const dx = e.clientX - osmDragRef.current.startX;
           const dy = e.clientY - osmDragRef.current.startY;
@@ -1840,11 +1873,14 @@ export function EarthGlobe3D({
             lat: Math.max(-80, Math.min(80, osmDragRef.current.startLat + dy * degPerPxLat)),
           });
         }}
-        onMouseUp={() => {
+        onPointerUp={() => {
           osmDragRef.current.active = false;
         }}
-        onMouseLeave={() => {
+        onPointerCancel={() => {
           osmDragRef.current.active = false;
+        }}
+        onWheel={(e) => {
+          setOsmZoom((cur) => Math.max(3, Math.min(13, cur + (e.deltaY < 0 ? 1 : -1))));
         }}
         onDoubleClick={() => setOsmZoom((cur) => Math.min(13, cur + 1))}
       >
@@ -2188,8 +2224,35 @@ export function EarthGlobe3D({
             }}
             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-700 bg-[#0B132B] text-xs font-semibold text-cyan-300 hover:border-cyan-500/40"
           >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>{isHi ? 'फोकस रीसेट' : 'Focus City'}</span>
+            <Compass className="w-3.5 h-3.5" />
+            <span>{isHi ? 'शहर फोकस' : 'Focus City'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setInspectedStation(null);
+              setTwoDZoom(1.0);
+              setTwoDCenter({ lat: 20, lon: 40 });
+              setOsmZoom(3);
+              setOsmCenter({ lat: 20, lon: 40 });
+              if (cameraRef.current) {
+                const globalOverviewVec = latLonToVector3(20, 45, 3.35);
+                if (isSoftwareGlRef.current) {
+                  cameraRef.current.position.copy(globalOverviewVec);
+                  flyTargetRef.current = null;
+                  controlsRef.current?.update();
+                  sync3DLabelsRef.current(true);
+                } else {
+                  flyTargetRef.current = globalOverviewVec;
+                }
+                requestRenderRef.current?.();
+              }
+            }}
+            aria-label="Reset globe to global overview"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-700 bg-[#0B132B] text-xs font-semibold text-slate-200 hover:border-cyan-500/40"
+          >
+            <RotateCcw className="w-3.5 h-3.5 text-slate-400" />
+            <span>{isHi ? 'ग्लोब रीसेट' : 'Reset Globe'}</span>
           </button>
           <button
             type="button"

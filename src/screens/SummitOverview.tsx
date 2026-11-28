@@ -40,6 +40,7 @@ interface SummitOverviewProps {
   onSelectCity: (city: CityProfile) => void;
   onSetDataMode: (mode: 'live' | 'demo') => void;
   onOpenDailyBrief: () => void;
+  onStartGuidedTour?: () => void;
 }
 
 interface DemoStep {
@@ -171,6 +172,7 @@ export function SummitOverview({
   onSelectCity,
   onSetDataMode,
   onOpenDailyBrief,
+  onStartGuidedTour,
 }: SummitOverviewProps) {
   const isHi = language === 'hi';
   const [activeStepIdx, setActiveStepIdx] = useState(0);
@@ -228,11 +230,14 @@ export function SummitOverview({
             <div className="pt-2 flex flex-wrap items-center gap-3">
               <button
                 type="button"
-                onClick={() => launchDemoStep(DEMO_JOURNEY_STEPS[0], 0)}
+                onClick={() => {
+                  if (onStartGuidedTour) onStartGuidedTour();
+                  else launchDemoStep(DEMO_JOURNEY_STEPS[0], 0);
+                }}
                 className="h-11 px-5 rounded-xl bg-cyan-500 text-slate-950 text-sm font-bold hover:bg-cyan-400 transition-colors inline-flex items-center gap-2 whitespace-nowrap shadow-lg shadow-cyan-500/20"
               >
                 <Sparkles className="w-4 h-4" />
-                {isHi ? 'लाइव डेमो यात्रा शुरू करें' : 'Start Guided Live Demo'}
+                {isHi ? '12-चरणीय समिट प्रेजेंटेशन टूर शुरू करें' : 'Start 12-Step Summit Tour'}
                 <ArrowRight className="w-4 h-4" />
               </button>
 
@@ -472,6 +477,42 @@ export function SummitOverview({
           </div>
         </section>
       </div>
+
+      {/* 3B. End-to-End Platform Architecture */}
+      <section className="bw-card rounded-2xl p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Cpu className="w-5 h-5 text-purple-400" />
+            <h2 className="font-display text-lg font-bold text-white">
+              {isHi ? 'सिस्टम आर्किटेक्चर (3-स्तरीय पर्यावरण बुद्धिमत्ता)' : 'System Architecture · 3-Tier Environmental Intelligence Stack'}
+            </h2>
+          </div>
+          <span className="text-[11px] font-mono text-cyan-300">React + Three.js → Express Proxy → CAMS + Gemini</span>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs text-slate-300">
+          <div className="p-4 rounded-xl bg-slate-900/60 border border-slate-800 space-y-1.5">
+            <span className="text-[10px] font-mono uppercase text-cyan-300">Tier 1 · Client Presentation &amp; WebGL</span>
+            <h3 className="font-bold text-white">Command Center, 3D Earth &amp; Guardian UI</h3>
+            <p className="text-slate-400 leading-relaxed">
+              Interactive Three.js globe with Natural Earth 50m vector &amp; OSM Street fallback, monotonic search cancellation guards, stale-city clearing, and bilingual EN/हिं accessibility.
+            </p>
+          </div>
+          <div className="p-4 rounded-xl bg-slate-900/60 border border-slate-800 space-y-1.5">
+            <span className="text-[10px] font-mono uppercase text-blue-300">Tier 2 · Express Normalization &amp; Math</span>
+            <h3 className="font-bold text-white">CPCB NAQI Engine &amp; 5 Deterministic Agents</h3>
+            <p className="text-slate-400 leading-relaxed">
+              Server-side CPCB breakpoint sub-index calculator, corridor PM2.5 inhalation modeling, 24h historical + 7-day trajectory parser, and strict provenance tagging (`CAMS MODEL` vs `UNAVAILABLE`).
+            </p>
+          </div>
+          <div className="p-4 rounded-xl bg-slate-900/60 border border-slate-800 space-y-1.5">
+            <span className="text-[10px] font-mono uppercase text-purple-300">Tier 3 · Upstream Feeds &amp; Server AI</span>
+            <h3 className="font-bold text-white">Open-Meteo CAMS &amp; Key-Protected Gemini</h3>
+            <p className="text-slate-400 leading-relaxed">
+              Live Open-Meteo Air Quality + Weather + Geocoding upstream APIs paired with server-side `@google/genai` planning/synthesis with HTTP 429 `Retry-After` preservation.
+            </p>
+          </div>
+        </div>
+      </section>
 
       {/* 4. Honest Architectural Impact & Capabilities (No Fabricated Metrics) */}
       <section className="bw-card rounded-2xl p-6 space-y-4">

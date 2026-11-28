@@ -175,6 +175,11 @@ async function startServer() {
           householdGroups?: string[];
           hasHepaPurifier?: boolean;
           dailyOutdoorMinutes?: number;
+          alertAqiThreshold?: number;
+          alertPm25Threshold?: number;
+          alertPm10Threshold?: number;
+          alertNo2Threshold?: number;
+          alertO3Threshold?: number;
         };
       };
 
@@ -209,6 +214,7 @@ Current Environmental Context:
 - 24h Predictive Outlook: ${forecast24h ? `Avg AQI ${forecast24h.avgAqi} (±${forecast24h.uncertaintyPct}%), Cleanest Window ${cityContext?.predictiveSummary?.cleanestWindowLabel}` : 'Unavailable'}
 - Weather: ${cityContext?.weather?.temperatureC ?? 'N/A'}°C, Humidity ${cityContext?.weather?.humidityPct ?? 'N/A'}%, Wind ${cityContext?.weather?.windSpeedKmh ?? 'N/A'} km/h ${cityContext?.weather?.windCardinal ?? ''}
 - Household Profile: Sensitivity="${userProfile?.sensitivity ?? 'Standard'}", Commute="${userProfile?.commuteMode ?? 'Mixed'}", Cohorts=[${(userProfile?.householdGroups ?? []).join(', ') || 'General'}], Indoor HEPA Purifier=${userProfile?.hasHepaPurifier ? 'Available' : 'Not reported'}, Typical Outdoor Duration=${userProfile?.dailyOutdoorMinutes ?? 45} min/day
+- Guardian Alert Ceilings: AQI>=${userProfile?.alertAqiThreshold ?? 150}, PM2.5>=${userProfile?.alertPm25Threshold ?? 60} µg/m³, PM10>=${userProfile?.alertPm10Threshold ?? 100} µg/m³, NO2>=${userProfile?.alertNo2Threshold ?? 80} µg/m³, O3>=${userProfile?.alertO3Threshold ?? 100} µg/m³
 
 Strict Integrity Rules:
 1. Use India CPCB AQI terminology (Good 0-50, Satisfactory 51-100, Moderate 101-200, Poor 201-300, Very Poor 301-400, Severe 401-500).

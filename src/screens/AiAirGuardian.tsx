@@ -5,6 +5,7 @@ import {
   Bot,
   Check,
   History,
+  Loader2,
   RotateCcw,
   Send,
   ShieldAlert,
@@ -138,6 +139,9 @@ export function AiAirGuardian({
             dailyOutdoorMinutes: household.dailyOutdoorMinutes,
             alertAqiThreshold: smartAlertEval.effectiveAqiThreshold,
             alertPm25Threshold: smartAlertEval.effectivePm25Threshold,
+            alertPm10Threshold: smartAlertEval.effectivePm10Threshold,
+            alertNo2Threshold: smartAlertEval.effectiveNo2Threshold,
+            alertO3Threshold: smartAlertEval.effectiveO3Threshold,
           },
         }),
       });
@@ -400,6 +404,71 @@ export function AiAirGuardian({
                 onChange={(e) => onUpdateHousehold({ alertPm25Threshold: Number(e.target.value) })}
                 className="w-full accent-cyan-400"
               />
+            </div>
+
+            <div className="grid grid-cols-3 gap-2.5 pt-1">
+              <div>
+                <div className="flex items-center justify-between text-[11px] tabular-nums mb-1">
+                  <label htmlFor="guardian-pm10-threshold" className="font-semibold text-slate-300">
+                    PM10
+                  </label>
+                  <span className="font-mono font-bold text-white">
+                    {household.alertPm10Threshold ?? 100}
+                  </span>
+                </div>
+                <input
+                  id="guardian-pm10-threshold"
+                  type="range"
+                  min={50}
+                  max={400}
+                  step={10}
+                  value={household.alertPm10Threshold ?? 100}
+                  onChange={(e) => onUpdateHousehold({ alertPm10Threshold: Number(e.target.value) })}
+                  className="w-full accent-cyan-400"
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between text-[11px] tabular-nums mb-1">
+                  <label htmlFor="guardian-no2-threshold" className="font-semibold text-slate-300">
+                    NO₂
+                  </label>
+                  <span className="font-mono font-bold text-white">
+                    {household.alertNo2Threshold ?? 80}
+                  </span>
+                </div>
+                <input
+                  id="guardian-no2-threshold"
+                  type="range"
+                  min={40}
+                  max={240}
+                  step={10}
+                  value={household.alertNo2Threshold ?? 80}
+                  onChange={(e) => onUpdateHousehold({ alertNo2Threshold: Number(e.target.value) })}
+                  className="w-full accent-cyan-400"
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between text-[11px] tabular-nums mb-1">
+                  <label htmlFor="guardian-o3-threshold" className="font-semibold text-slate-300">
+                    O₃
+                  </label>
+                  <span className="font-mono font-bold text-white">
+                    {household.alertO3Threshold ?? 100}
+                  </span>
+                </div>
+                <input
+                  id="guardian-o3-threshold"
+                  type="range"
+                  min={50}
+                  max={240}
+                  step={10}
+                  value={household.alertO3Threshold ?? 100}
+                  onChange={(e) => onUpdateHousehold({ alertO3Threshold: Number(e.target.value) })}
+                  className="w-full accent-cyan-400"
+                />
+              </div>
             </div>
 
             <label className="flex items-center justify-between text-xs text-slate-300 cursor-pointer pt-1">
@@ -689,7 +758,7 @@ export function AiAirGuardian({
           {sending && (
             <div className="flex items-center gap-3 text-xs text-slate-400">
               <div className="w-8 h-8 rounded-lg bg-cyan-500/20 text-cyan-300 flex items-center justify-center">
-                <Bot className="w-4 h-4 animate-pulse" />
+                <Loader2 className="w-4 h-4 animate-spin" />
               </div>
               <span>Analyzing {cityName} atmospheric telemetry with Gemini...</span>
             </div>

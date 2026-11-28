@@ -27,23 +27,58 @@ export function TrendChart({ points, language = 'en' }: TrendChartProps) {
     setHoverIdx(null);
   }, [points]);
 
-  const visiblePoints = useMemo(() => {
-    if (!points || points.length === 0) return [];
-    const limit =
-      horizon === '24h' ? 24 : horizon === '48h' ? 48 : horizon === '72h' ? 84 : points.length;
-    const sliced = points.slice(0, Math.min(limit, points.length));
-    if (horizon === '7d' && sliced.length > 48) {
-      const step = Math.ceil(sliced.length / 44);
-      return sliced.filter((_, idx) => idx % step === 0 || idx === sliced.length - 1);
+  const { visiblePoints, observedSummary, forecastSummary } = useMemo(() => {
+    if (!points || points.length === 0) {
+      return { visiblePoints: [], observedSummary: null, forecastSummary: null };
     }
-    if (horizon === '72h' && sliced.length > 42) {
-      return sliced.filter((_, idx) => idx % 2 === 0 || idx === sliced.length - 1);
+    const forecastIdx = points.findIndex((p) => p.provenance === 'FORECAST');
+    const pivot = forecastIdx > 0 ? forecastIdx : Math.min(24, points.length);
+    const futureHours =
+      horizon === '24h' ? 24 : horizon === '48h' ? 48 : horizon === '72h' ? 72 : points.length;
+    const startIdx = Math.max(0, pivot - 24);
+    const endIdx = Math.min(points.length, pivot + futureHours);
+    const rawSlice =
+      horizon === '24h'
+        ? points.slice(Math.max(0, pivot - 12), Math.min(points.length, pivot + 24))
+        : points.slice(startIdx, endIdx);
+
+    const obsPts = rawSlice.filter((p) => p.provenance !== 'FORECAST');
+    const fcPts = rawSlice.filter((p) => p.provenance === 'FORECAST');
+
+    const obsStats =
+      obsPts.length > 0
+        ? {
+            count: obsPts.length,
+            avg: Math.round(obsPts.reduce((s, p) => s + p[metric], 0) / obsPts.length),
+            max: Math.round(Math.max(...obsPts.map((p) => p[metric]))),
+          }
+        : null;
+    const fcStats =
+      fcPts.length > 0
+        ? {
+            count: fcPts.length,
+            avg: Math.round(fcPts.reduce((s, p) => s + p[metric], 0) / fcPts.length),
+            min: Math.round(Math.min(...fcPts.map((p) => p[metric]))),
+            max: Math.round(Math.max(...fcPts.map((p) => p[metric]))),
+          }
+        : null;
+
+    let sampled = rawSlice;
+    if (horizon === '7d' && rawSlice.length > 48) {
+      const step = Math.ceil(rawSlice.length / 44);
+      sampled = rawSlice.filter((_, idx) => idx % step === 0 || idx === rawSlice.length - 1);
+    } else if (horizon === '72h' && rawSlice.length > 42) {
+      sampled = rawSlice.filter((_, idx) => idx % 2 === 0 || idx === rawSlice.length - 1);
+    } else if (horizon === '48h' && rawSlice.length > 36) {
+      sampled = rawSlice.filter((_, idx) => idx < 12 || idx % 2 === 0 || idx === rawSlice.length - 1);
     }
-    if (horizon === '48h' && sliced.length > 36) {
-      return sliced.filter((_, idx) => idx < 12 || idx % 2 === 0 || idx === sliced.length - 1);
-    }
-    return sliced;
-  }, [points, horizon]);
+
+    return {
+      visiblePoints: sampled,
+      observedSummary: obsStats,
+      forecastSummary: fcStats,
+    };
+  }, [points, horizon, metric]);
 
   if (!visiblePoints || visiblePoints.length === 0) {
     return (
@@ -116,6 +151,34 @@ export function TrendChart({ points, language = 'en' }: TrendChartProps) {
 
   return (
     <div>
+      {(observedSummary || forecastSummary) && (
+        <div className="mb-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs tabular-nums">
+          {observedSummary && (
+            <div className="px-3 py-2 rounded-lg bg-slate-900/75 border border-slate-800 flex items-center justify-between gap-2">
+              <span className="text-slate-400">
+                {language === 'hi'
+                  ? `ऐतिहासिक अवलोकन (पिछले ${observedSummary.count}h):`
+                  : `Historical Window (Past ${observedSummary.count}h):`}
+              </span>
+              <span className="font-mono font-semibold text-cyan-200">
+                Avg {observedSummary.avg} · Peak {observedSummary.max}
+              </span>
+            </div>
+          )}
+          {forecastSummary && (
+            <div className="px-3 py-2 rounded-lg bg-violet-500/10 border border-violet-500/25 flex items-center justify-between gap-2">
+              <span className="text-violet-200">
+                {language === 'hi'
+                  ? `पूर्वानुमान (${horizon === '7d' ? '7-दिन' : horizon}):`
+                  : `Forecast Horizon (${horizon === '7d' ? '7-Day' : horizon}):`}
+              </span>
+              <span className="font-mono font-semibold text-white">
+                Avg {forecastSummary.avg} ({forecastSummary.min}–{forecastSummary.max})
+              </span>
+            </div>
+          )}
+        </div>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-1 p-1 bg-slate-900/90 border border-slate-700/70 rounded-lg" role="group" aria-label="Pollutant metric selector">

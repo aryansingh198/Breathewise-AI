@@ -24,6 +24,9 @@ export interface SmartAlertEvaluation {
   hasSensitiveGroup: boolean;
   effectiveAqiThreshold: number;
   effectivePm25Threshold: number;
+  effectivePm10Threshold: number;
+  effectiveNo2Threshold: number;
+  effectiveO3Threshold: number;
   triggeredCount: number;
   alerts: SmartAlertItem[];
 }
@@ -114,6 +117,9 @@ export function evaluateSmartAlerts(
   const tighteningDelta = household.escalateForSensitive && hasSensitiveGroup ? 25 : 0;
   const effectiveAqiThreshold = Math.max(50, household.alertAqiThreshold - tighteningDelta);
   const effectivePm25Threshold = Math.max(25, household.alertPm25Threshold);
+  const effectivePm10Threshold = Math.max(40, household.alertPm10Threshold ?? 100);
+  const effectiveNo2Threshold = Math.max(30, household.alertNo2Threshold ?? 80);
+  const effectiveO3Threshold = Math.max(40, household.alertO3Threshold ?? 100);
 
   if (!household.alertsEnabled) {
     return {
@@ -121,6 +127,9 @@ export function evaluateSmartAlerts(
       hasSensitiveGroup,
       effectiveAqiThreshold,
       effectivePm25Threshold,
+      effectivePm10Threshold,
+      effectiveNo2Threshold,
+      effectiveO3Threshold,
       triggeredCount: 0,
       alerts: [
         {
@@ -146,6 +155,9 @@ export function evaluateSmartAlerts(
       hasSensitiveGroup,
       effectiveAqiThreshold,
       effectivePm25Threshold,
+      effectivePm10Threshold,
+      effectiveNo2Threshold,
+      effectiveO3Threshold,
       triggeredCount: 0,
       alerts: [
         {
@@ -169,6 +181,9 @@ export function evaluateSmartAlerts(
 
   const alerts: SmartAlertItem[] = [];
   const pm25 = snapshot.pollutants.find((p) => p.id === 'pm25')?.value ?? null;
+  const pm10 = snapshot.pollutants.find((p) => p.id === 'pm10')?.value ?? null;
+  const no2 = snapshot.pollutants.find((p) => p.id === 'no2')?.value ?? null;
+  const o3 = snapshot.pollutants.find((p) => p.id === 'o3')?.value ?? null;
   const cityName = snapshot.city.name;
 
   // 1. Primary AQI threshold evaluation
@@ -213,7 +228,63 @@ export function evaluateSmartAlerts(
     });
   }
 
-  // 3. Predictive Peak Early Warning (when current is below or even above)
+  // 3. PM10 coarse particulate threshold evaluation
+  if (pm10 !== null && pm10 >= effectivePm10Threshold) {
+    alerts.push({
+      id: 'pm10-threshold-breach',
+      severity: pm10 >= 250 ? 'critical' : 'warning',
+      title: isHi
+        ? `PM10 (${pm10} µg/m³) सीमा (${effectivePm10Threshold} µg/m³) से अधिक`
+        : `PM10 (${pm10} µg/m³) Above Configured Ceiling (${effectivePm10Threshold} µg/m³)`,
+      detail: isHi
+        ? 'मोटे धूल कण (PM10) आपकी निर्धारित सीमा से ऊपर हैं। सड़कों के किनारे पैदल चलना कम करें और खिड़कियां बंद रखें।'
+        : 'Coarse particulate dust (PM10) exceeds your ceiling. Reduce roadside exertion and keep exterior windows sealed against coarse dust.',
+      triggerMetric: `${pm10} µg/m³`,
+      thresholdLabel: `PM10 ≥ ${effectivePm10Threshold} µg/m³`,
+      provenance: snapshot.provenance,
+      actionLabel: isHi ? 'स्वच्छ मार्ग' : 'Compare Routes',
+      actionScreen: 'routes',
+    });
+  }
+
+  // 4. NO2 & O3 gaseous pollutant threshold evaluation
+  if (no2 !== null && no2 >= effectiveNo2Threshold) {
+    alerts.push({
+      id: 'no2-threshold-breach',
+      severity: no2 >= 180 ? 'critical' : 'warning',
+      title: isHi
+        ? `NO₂ (${no2} µg/m³) सीमा (${effectiveNo2Threshold} µg/m³) से अधिक`
+        : `NO₂ (${no2} µg/m³) Above Configured Ceiling (${effectiveNo2Threshold} µg/m³)`,
+      detail: isHi
+        ? 'नाइट्रोजन डाइऑक्साइड (NO₂) अधिक है। भारी ट्रैफिक वाली मुख्य सड़कों के बजाय रेल/मेट्रो मार्ग चुनें।'
+        : 'Traffic-linked nitrogen dioxide (NO₂) exceeds your threshold. Prefer enclosed metro/rail transit over congested arterial roads.',
+      triggerMetric: `${no2} µg/m³`,
+      thresholdLabel: `NO₂ ≥ ${effectiveNo2Threshold} µg/m³`,
+      provenance: snapshot.provenance,
+      actionLabel: isHi ? 'स्वच्छ मार्ग देखें' : 'View Clean Routes',
+      actionScreen: 'routes',
+    });
+  }
+
+  if (o3 !== null && o3 >= effectiveO3Threshold) {
+    alerts.push({
+      id: 'o3-threshold-breach',
+      severity: o3 >= 168 ? 'critical' : 'warning',
+      title: isHi
+        ? `ओज़ोन O₃ (${o3} µg/m³) सीमा (${effectiveO3Threshold} µg/m³) से अधिक`
+        : `Ozone O₃ (${o3} µg/m³) Above Configured Ceiling (${effectiveO3Threshold} µg/m³)`,
+      detail: isHi
+        ? 'दोपहर के धूप वाले घंटों में ज़मीनी ओज़ोन बढ़ जाता है; तीव्र बाहरी व्यायाम सुबह या शाम को करें।'
+        : 'Ground-level ozone (O₃) is elevated above your ceiling; schedule vigorous outdoor exercise during lower-UV morning or evening windows.',
+      triggerMetric: `${o3} µg/m³`,
+      thresholdLabel: `O₃ ≥ ${effectiveO3Threshold} µg/m³`,
+      provenance: snapshot.provenance,
+      actionLabel: isHi ? 'परिवार विंडोज़' : 'Family Windows',
+      actionScreen: 'family',
+    });
+  }
+
+  // 5. Predictive Peak Early Warning (when current is below or even above)
   const peakAqi = snapshot.predictiveSummary?.peakRiskWindowAqi ?? 0;
   if (peakAqi >= effectiveAqiThreshold && snapshot.aqi < effectiveAqiThreshold && snapshot.predictiveSummary) {
     alerts.push({
@@ -260,6 +331,9 @@ export function evaluateSmartAlerts(
     hasSensitiveGroup,
     effectiveAqiThreshold,
     effectivePm25Threshold,
+    effectivePm10Threshold,
+    effectiveNo2Threshold,
+    effectiveO3Threshold,
     triggeredCount,
     alerts,
   };

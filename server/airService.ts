@@ -417,10 +417,17 @@ export function buildDemoSnapshot(city: CityProfile): CityAirSnapshot {
   const nowMs = now.getTime();
   const hourlyTrend: HourlyPoint[] = [];
 
-  for (let offset = -11; offset <= 72; offset++) {
+  for (let offset = -23; offset <= 168; offset++) {
     const t = new Date(nowMs + offset * 3600_000);
     const hr = t.getHours();
-    const dayShift = offset > 24 && offset <= 48 ? 0.94 : offset > 48 ? 0.91 : 1.0;
+    const dayShift =
+      offset > 24 && offset <= 48
+        ? 0.94
+        : offset > 48 && offset <= 96
+          ? 0.91
+          : offset > 96
+            ? 0.95
+            : 1.0;
     const diurnalFactor =
       (hr >= 7 && hr <= 10
         ? 1.14
@@ -448,7 +455,7 @@ export function buildDemoSnapshot(city: CityProfile): CityAirSnapshot {
 
     hourlyTrend.push({
       isoTime: t.toISOString(),
-      label: offset > 12 ? `${monthDay} ${hhmm}` : hhmm,
+      label: offset > 12 || offset < 0 ? `${monthDay} ${hhmm}` : hhmm,
       aqi,
       lowAqi,
       highAqi,
@@ -462,7 +469,7 @@ export function buildDemoSnapshot(city: CityProfile): CityAirSnapshot {
     });
   }
 
-  const pastPoints = hourlyTrend.slice(0, 12);
+  const pastPoints = hourlyTrend.slice(12, 24);
   const { pollutants, aqi, dominantPollutant, methodology } = assembleValidatedPollutants(
     {
       pm25: seed.pm25,
@@ -622,7 +629,7 @@ export async function fetchLiveAirSnapshot(
     return buildUnavailableSnapshot(city, 'Simulated upstream 503 unavailable condition.');
   }
 
-  const aqUrl = `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${city.lat}&longitude=${city.lon}&current=pm10,pm2_5,carbon_monoxide,nitrogen_dioxide,sulphur_dioxide,ozone&hourly=pm10,pm2_5,nitrogen_dioxide,ozone&past_hours=12&forecast_days=7&timezone=auto`;
+  const aqUrl = `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${city.lat}&longitude=${city.lon}&current=pm10,pm2_5,carbon_monoxide,nitrogen_dioxide,sulphur_dioxide,ozone&hourly=pm10,pm2_5,nitrogen_dioxide,ozone&past_hours=24&forecast_days=7&timezone=auto`;
   const wxUrl = `https://api.open-meteo.com/v1/forecast?latitude=${city.lat}&longitude=${city.lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m&timezone=auto`;
 
   const controller = new AbortController();
@@ -776,7 +783,7 @@ export async function fetchLiveAirSnapshot(
 
     const hourlyPoints: HourlyPoint[] = [];
 
-    for (let i = 0; i < Math.min(84, hTimes.length); i++) {
+    for (let i = 0; i < Math.min(192, hTimes.length); i++) {
       const rawIso = hTimes[i];
       const ptIso = parseOpenMeteoTimeToIso(rawIso, utcOffsetSec);
       const p25 = isValidConcentration(hPm25[i]) ? Number((hPm25[i] as number).toFixed(1)) : null;
@@ -798,7 +805,7 @@ export async function fetchLiveAirSnapshot(
       const unc = getLeadTimeUncertainty(hoursAhead, weather.windSpeedKmh);
       const lowAqi = Math.max(5, Math.round(aqiPt * (1 - unc.uncertaintyPct / 100)));
       const highAqi = Math.min(500, Math.round(aqiPt * (1 + unc.uncertaintyPct / 100)));
-      const datePrefix = hoursAhead > 12 ? `${rawIso.slice(5, 10)} ` : '';
+      const datePrefix = Math.abs(hoursAhead) > 12 ? `${rawIso.slice(5, 10)} ` : '';
 
       hourlyPoints.push({
         isoTime: ptIso,
@@ -816,7 +823,8 @@ export async function fetchLiveAirSnapshot(
       });
     }
 
-    const sparkSlice = hourlyPoints.slice(0, 12);
+    const observedPoints = hourlyPoints.filter((p) => p.provenance === 'CAMS MODEL');
+    const sparkSlice = (observedPoints.length >= 6 ? observedPoints : hourlyPoints).slice(-12);
     const assembled = assembleValidatedPollutants(
       {
         pm25: curr.pm2_5,

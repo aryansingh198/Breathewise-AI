@@ -217,9 +217,15 @@ export function SmartRoutePlanner({ snapshot, language = 'en' }: SmartRoutePlann
               <span className="text-[11px] text-slate-300">
                 {windSpeed !== null
                   ? windSpeed < 8
-                    ? 'Low wind (<8 km/h): favors enclosed rail/EV over open roads'
-                    : `Moderate dispersion (${windSpeed} km/h ${windDir})`
-                  : 'Wind dispersion data unavailable'}
+                    ? isHi
+                      ? 'धीमी हवा (<8 km/h): खुली सड़कों की बजाय बंद रेल/EV बेहतर'
+                      : 'Low wind (<8 km/h): favors enclosed rail/EV over open roads'
+                    : isHi
+                      ? `मध्यम वायु फैलाव (${windSpeed} km/h ${windDir})`
+                      : `Moderate dispersion (${windSpeed} km/h ${windDir})`
+                  : isHi
+                    ? 'हवा फैलाव डेटा अनुपलब्ध'
+                    : 'Wind dispersion data unavailable'}
               </span>
             </div>
           </div>
@@ -297,7 +303,9 @@ export function SmartRoutePlanner({ snapshot, language = 'en' }: SmartRoutePlann
                     <p className="text-[11px] font-semibold text-slate-400">
                       {telemetryUnavailable
                         ? isHi ? 'डेटा अनुपलब्ध' : 'Exposure withheld (no baseline)'
-                        : `Est. PM2.5 Inhaled (${route.exposureDeltaPct <= 0 ? `${route.exposureDeltaPct}%` : `+${route.exposureDeltaPct}%`} vs arterial)`}
+                        : isHi
+                          ? `अनुमानित PM2.5 खुराक (${route.exposureDeltaPct <= 0 ? `${route.exposureDeltaPct}%` : `+${route.exposureDeltaPct}%`} बनाम मुख्य मार्ग)`
+                          : `Est. PM2.5 Inhaled (${route.exposureDeltaPct <= 0 ? `${route.exposureDeltaPct}%` : `+${route.exposureDeltaPct}%`} vs arterial)`}
                     </p>
                   </div>
                 </div>
@@ -309,10 +317,14 @@ export function SmartRoutePlanner({ snapshot, language = 'en' }: SmartRoutePlann
                   </div>
                   <div className="flex items-center gap-1.5 text-slate-300">
                     <Clock className="w-3.5 h-3.5 text-cyan-400" />
-                    <span>{route.durationMin} min est.</span>
+                    <span>{isHi ? `${route.durationMin} मिनट अनुमान` : `${route.durationMin} min est.`}</span>
                   </div>
                   <div className={`font-semibold text-right ${telemetryUnavailable ? 'text-slate-500' : cStyle.textClass}`}>
-                    {telemetryUnavailable ? 'Corridor AQI —' : `Est. Corridor AQI ${route.estimatedCorridorAqi} (${corridorCat})`}
+                    {telemetryUnavailable
+                      ? isHi ? 'कॉरिडोर AQI —' : 'Corridor AQI —'
+                      : isHi
+                        ? `अनुमानित AQI ${route.estimatedCorridorAqi} (${corridorCat})`
+                        : `Est. Corridor AQI ${route.estimatedCorridorAqi} (${corridorCat})`}
                   </div>
                 </div>
 

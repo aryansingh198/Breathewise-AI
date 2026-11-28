@@ -64,6 +64,9 @@ export interface HouseholdProfile {
   alertsEnabled: boolean;
   alertAqiThreshold: number;
   alertPm25Threshold: number;
+  alertPm10Threshold?: number;
+  alertNo2Threshold?: number;
+  alertO3Threshold?: number;
   escalateForSensitive: boolean;
 }
 

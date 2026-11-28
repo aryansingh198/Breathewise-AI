@@ -159,8 +159,123 @@ const DEFAULT_HOUSEHOLD_PROFILE: HouseholdProfile = {
   alertsEnabled: true,
   alertAqiThreshold: 150,
   alertPm25Threshold: 60,
+  alertPm10Threshold: 100,
+  alertNo2Threshold: 80,
+  alertO3Threshold: 100,
   escalateForSensitive: true,
 };
+
+interface SummitTourStepConfig {
+  step: number;
+  titleEn: string;
+  titleHi: string;
+  noteEn: string;
+  noteHi: string;
+  screen: ScreenId;
+  cityId?: string;
+}
+
+const SUMMIT_TOUR_STEPS: SummitTourStepConfig[] = [
+  {
+    step: 1,
+    titleEn: 'Product Introduction',
+    titleHi: 'उत्पाद परिचय',
+    noteEn: 'BreatheWise AI transforms raw pollutants and forecasts into household-personalized decisions.',
+    noteHi: 'BreatheWise AI कच्चे प्रदूषण डेटा को पारिवारिक सुरक्षा और दैनिक निर्णयों में बदलता है।',
+    screen: 'summit',
+  },
+  {
+    step: 2,
+    titleEn: 'Air Pollution Problem',
+    titleHi: 'वायु प्रदूषण चुनौती',
+    noteEn: 'Metro monitors leave Tier-2 cities blind while static AQI numbers lack exposure guidance.',
+    noteHi: 'महानगरों के बाहर स्टेशन सीमित हैं और साधारण AQI संख्याएं क्रियात्मक मार्गदर्शन नहीं देतीं।',
+    screen: 'summit',
+  },
+  {
+    step: 3,
+    titleEn: 'Provenance & AI Innovation',
+    titleHi: 'डेटा पारदर्शिता और AI नवाचार',
+    noteEn: 'Hybrid CPCB NAQI math separates CAMS Model forecasts, Demo fixtures, and Official CPCB feeds.',
+    noteHi: 'हाइब्रिड CPCB गणित और पारदर्शी स्रोत लेबलिंग बिना किसी नकली रीडिंग के सटीक विश्लेषण देते हैं।',
+    screen: 'summit',
+  },
+  {
+    step: 4,
+    titleEn: 'System Architecture',
+    titleHi: 'सिस्टम आर्किटेक्चर',
+    noteEn: 'Three-tier React + Three.js WebGL HUD, Express CPCB proxy, and server-side Gemini orchestrator.',
+    noteHi: 'तीन-स्तरीय आर्किटेक्चर में API कुंजियां सर्वर पर सुरक्षित रहती हैं और आंशिक परिणाम संरक्षित रहते हैं।',
+    screen: 'summit',
+  },
+  {
+    step: 5,
+    titleEn: '3D Global Earth Demo',
+    titleHi: '3D ग्लोबल अर्थ डेमो',
+    noteEn: 'Explore Three.js globe rotation, heatmap pins, Day/Night mode, Stations, and Country → State drill-down.',
+    noteHi: '3D ग्लोब, हीटमैप, दिन/रात मोड, स्टेशन और देश → राज्य ड्रिल-डाउन का अनुभव करें।',
+    screen: 'globe',
+    cityId: 'delhi',
+  },
+  {
+    step: 6,
+    titleEn: 'Tier-2 City Selection (Auraiya, UP)',
+    titleHi: 'टियर-2 शहर चयन (औरैया, यूपी)',
+    noteEn: 'Instant city switching clears stale telemetry and discloses nearest CAAQMS distance honestly.',
+    noteHi: 'नया शहर चुनते ही पुराना डेटा तुरंत हटता है और निकटतम स्टेशन दूरी स्पष्ट दिखाई जाती है।',
+    screen: 'dashboard',
+    cityId: 'auraiya',
+  },
+  {
+    step: 7,
+    titleEn: '24h / 3-Day / 7-Day AI Forecast',
+    titleHi: '24 घंटे / 3-दिन / 7-दिन पूर्वानुमान',
+    noteEn: 'Inspect hourly dispersion, observed-vs-forecast trend windows, and uncertainty spread on Delhi.',
+    noteHi: 'दिल्ली के प्रति-घंटे फैलाव, ऐतिहासिक बनाम पूर्वानुमान चार्ट और मौसम सहसंबंध की जांच करें।',
+    screen: 'dashboard',
+    cityId: 'delhi',
+  },
+  {
+    step: 8,
+    titleEn: 'Clean-Air Route Comparison',
+    titleHi: 'स्वच्छ-वायु मार्ग तुलना',
+    noteEn: 'Compare Metro Rail, EV Cab, and Arterial traffic exposure by estimated inhaled µg PM2.5.',
+    noteHi: 'मेट्रो, EV कैब और मुख्य सड़क मार्गों में अनुमानित PM2.5 श्वसन खुराक की तुलना करें।',
+    screen: 'routes',
+  },
+  {
+    step: 9,
+    titleEn: 'Configurable Guardian Alerts',
+    titleHi: 'कस्टम गार्जियन अलर्ट',
+    noteEn: 'Tune AQI, PM2.5, PM10, NO₂ & O₃ triggers with sensitive-cohort tightening and 30m deduplication.',
+    noteHi: 'AQI और प्रमुख प्रदूषकों की सीमा तय करें, अलर्ट इतिहास और ग्राउंडेड Gemini चैट देखें।',
+    screen: 'guardian',
+  },
+  {
+    step: 10,
+    titleEn: '5 Specialized AI Agents',
+    titleHi: '5 विशेषज्ञ AI एजेंट',
+    noteEn: 'Inspect deterministic tools + Gemini synthesis, API quota telemetry, and fault recovery.',
+    noteHi: '5 विशेषज्ञ एजेंट, कोटा मॉनिटर और 429/ऑफ़लाइन त्रुटि पुनर्प्राप्ति का परीक्षण करें।',
+    screen: 'agents',
+  },
+  {
+    step: 11,
+    titleEn: 'Global Rankings & Impact Reports',
+    titleHi: 'ग्लोबल रैंकिंग और प्रभाव रिपोर्ट',
+    noteEn: 'Compare global hubs side-by-side and export verified telemetry datasets as CSV or print PDF.',
+    noteHi: 'शहरों की तुलना करें और सत्यापित डेटासेट को CSV या प्रिंट-रेडी PDF में निर्यात करें।',
+    screen: 'impact',
+  },
+  {
+    step: 12,
+    titleEn: 'About & Data Ethics Charter',
+    titleHi: 'डेटा नैतिकता और परिचय',
+    noteEn: 'Non-diagnostic safety framing, zero secret exposure, and strict live-vs-demo provenance.',
+    noteHi: 'गैर-नैदानिक स्वास्थ्य सीमा, सर्वर-साइड सुरक्षा और सख्त डेटा प्रामाणिकता नीति।',
+    screen: 'summit',
+  },
+];
 
 function getInitialHousehold(): HouseholdProfile {
   try {
@@ -202,9 +317,14 @@ export default function App() {
   const [loadingAir, setLoadingAir] = useState(true);
   const [geminiConfigured, setGeminiConfigured] = useState(true);
 
-  // Global Rankings State
+  // Global Rankings & Network Online State
   const [globalRankings, setGlobalRankings] = useState<GlobalRankingsResponse | null>(null);
   const [rankingsLoading, setRankingsLoading] = useState(false);
+  const [rankingsError, setRankingsError] = useState<string | null>(null);
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [summitTourStep, setSummitTourStep] = useState<number | null>(null);
 
   // Alert Notification History & Duplicate Suppression State
   const [alertHistory, setAlertHistory] = useState<GuardianAlertNotification[]>(getInitialAlertHistory);
@@ -331,6 +451,17 @@ export default function App() {
     return () => document.removeEventListener('mousedown', onPointerDown);
   }, [searchOpen]);
 
+  useEffect(() => {
+    const goOnline = () => setIsOnline(true);
+    const goOffline = () => setIsOnline(false);
+    window.addEventListener('online', goOnline);
+    window.addEventListener('offline', goOffline);
+    return () => {
+      window.removeEventListener('online', goOnline);
+      window.removeEventListener('offline', goOffline);
+    };
+  }, []);
+
   const loadHealth = useCallback(async () => {
     const res = await fetchJsonSafe<{ geminiConfigured?: boolean }>('/api/health', { timeoutMs: 8000 });
     if (res.ok && res.data) {
@@ -340,10 +471,14 @@ export default function App() {
 
   const loadGlobalRankings = useCallback(async (forceRefresh = false) => {
     setRankingsLoading(true);
+    setRankingsError(null);
     const url = `/api/global/rankings${forceRefresh ? '?refresh=1' : ''}`;
     const res = await fetchJsonSafe<GlobalRankingsResponse>(url, { timeoutMs: 18_000 });
     if (res.ok && res.data) {
       setGlobalRankings(res.data);
+      setRankingsError(null);
+    } else {
+      setRankingsError(res.error || 'Failed to load regional & global AQI rankings.');
     }
     setRankingsLoading(false);
   }, []);
@@ -617,6 +752,25 @@ export default function App() {
     setSearchQuery('');
   };
 
+  const applySummitTourStep = useCallback((idx: number | null) => {
+    if (idx === null) {
+      setSummitTourStep(null);
+      return;
+    }
+    const clamped = Math.max(0, Math.min(SUMMIT_TOUR_STEPS.length - 1, idx));
+    const stepCfg = SUMMIT_TOUR_STEPS[clamped];
+    setSummitTourStep(clamped);
+    if (stepCfg.cityId) {
+      const targetCity = ALL_WORLD_CITIES.find((c) => c.id === stepCfg.cityId);
+      if (targetCity) {
+        gpsReqSeqRef.current += 1;
+        setSelectedCity(targetCity);
+      }
+    }
+    setActiveScreen(stepCfg.screen);
+    setMobileMenuOpen(false);
+  }, []);
+
   const handleToggleFamilyGroup = (id: string) => {
     setHousehold((prev) => ({
       ...prev,
@@ -835,7 +989,11 @@ export default function App() {
               aria-label={t(language, 'useGps')}
               className="h-10 px-2.5 sm:px-3 rounded-lg border border-slate-700 bg-[#0B132B] hover:border-cyan-400/50 text-xs font-semibold text-slate-100 inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
             >
-              <LocateFixed className={`w-3.5 h-3.5 text-cyan-400 ${gpsStatus === 'locating' ? 'animate-pulse' : ''}`} />
+              {gpsStatus === 'locating' ? (
+                <Loader2 className="w-3.5 h-3.5 text-cyan-400 animate-spin" />
+              ) : (
+                <LocateFixed className="w-3.5 h-3.5 text-cyan-400" />
+              )}
               <span className="hidden md:inline">
                 {gpsStatus === 'locating' ? t(language, 'locating') : t(language, 'useGps')}
               </span>
@@ -1147,6 +1305,107 @@ export default function App() {
           </div>
         )}
 
+        {/* Browser Offline Notice & Recovery Bar */}
+        {!isOnline && (
+          <div className="bw-print-hidden px-4 sm:px-6 lg:px-8 pt-2 max-w-[1240px] w-full mx-auto" role="alert">
+            <div className="px-3.5 py-2.5 rounded-xl bg-red-500/15 border border-red-500/35 text-xs text-red-200 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+                <span>
+                  {language === 'hi'
+                    ? 'ब्राउज़र ऑफ़लाइन है — लाइव टेलीमेट्री और Gemini सिंथेसिस अनुपलब्ध हैं। Demo Mode में स्विच करें या कनेक्शन लौटने पर पुनः प्रयास करें।'
+                    : 'Browser offline detected — live atmospheric streams and Gemini synthesis are unreachable. Switch to Demo Mode or retry sync when online.'}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDataMode('demo')}
+                  className="px-2.5 py-1 rounded-md bg-amber-400 text-slate-950 text-[11px] font-bold hover:bg-amber-300"
+                >
+                  Demo Mode
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    loadHealth();
+                    loadCityAir(selectedCity, dataMode);
+                    loadGlobalRankings(false);
+                  }}
+                  className="px-2.5 py-1 rounded-md bg-red-500 text-white text-[11px] font-bold hover:bg-red-400"
+                >
+                  Retry Sync
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* 12-Step Guided Summit Presentation Tour Control Bar */}
+        {summitTourStep !== null && (
+          <div
+            data-testid="summit-tour-bar"
+            className="bw-print-hidden px-4 sm:px-6 lg:px-8 pt-2 max-w-[1440px] w-full mx-auto"
+          >
+            <div className="px-4 py-2.5 rounded-xl bg-[#071128] border border-cyan-400/45 shadow-lg shadow-cyan-500/10 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="px-2 py-0.5 rounded-md bg-cyan-500 text-slate-950 font-mono text-[11px] font-extrabold shrink-0 tabular-nums">
+                  SUMMIT TOUR {SUMMIT_TOUR_STEPS[summitTourStep].step} / {SUMMIT_TOUR_STEPS.length}
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-white truncate">
+                    {language === 'hi'
+                      ? SUMMIT_TOUR_STEPS[summitTourStep].titleHi
+                      : SUMMIT_TOUR_STEPS[summitTourStep].titleEn}
+                  </p>
+                  <p className="text-[11px] text-cyan-200/85 truncate">
+                    {language === 'hi'
+                      ? SUMMIT_TOUR_STEPS[summitTourStep].noteHi
+                      : SUMMIT_TOUR_STEPS[summitTourStep].noteEn}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={summitTourStep === 0}
+                  onClick={() => applySummitTourStep(summitTourStep - 1)}
+                  className="px-2.5 py-1 rounded-lg border border-slate-700 bg-slate-900 text-xs font-semibold text-slate-200 hover:border-cyan-400/50 disabled:opacity-40"
+                >
+                  {language === 'hi' ? 'पिछला' : 'Prev'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (summitTourStep >= SUMMIT_TOUR_STEPS.length - 1) {
+                      applySummitTourStep(null);
+                    } else {
+                      applySummitTourStep(summitTourStep + 1);
+                    }
+                  }}
+                  className="px-3 py-1 rounded-lg bg-cyan-500 text-slate-950 text-xs font-bold hover:bg-cyan-400"
+                >
+                  {summitTourStep >= SUMMIT_TOUR_STEPS.length - 1
+                    ? language === 'hi'
+                      ? 'समाप्त करें'
+                      : 'Finish Tour'
+                    : language === 'hi'
+                      ? 'अगला चरण →'
+                      : 'Next Step →'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applySummitTourStep(null)}
+                  aria-label="Exit Summit Presentation Tour"
+                  className="px-2 py-1 rounded-lg border border-slate-700 text-xs text-slate-400 hover:text-white"
+                >
+                  Exit
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Active Screen Viewport */}
         <main
           id="main-content"
@@ -1248,6 +1507,7 @@ export default function App() {
               onOpenDailyBrief={() => setDailyBriefOpen(true)}
               globalRankings={globalRankings}
               rankingsLoading={rankingsLoading}
+              rankingsError={rankingsError}
               onRefreshRankings={() => loadGlobalRankings(true)}
               onSelectCity={handleSelectCity}
               onNavigate={setActiveScreen}
@@ -1266,6 +1526,7 @@ export default function App() {
               onSelectCity={handleSelectCity}
               onSetDataMode={setDataMode}
               onOpenDailyBrief={() => setDailyBriefOpen(true)}
+              onStartGuidedTour={() => applySummitTourStep(0)}
             />
           )}
         </main>

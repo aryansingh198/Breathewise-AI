@@ -31,6 +31,7 @@ interface ImpactDashboardProps {
   onOpenDailyBrief?: () => void;
   globalRankings?: GlobalRankingsResponse | null;
   rankingsLoading?: boolean;
+  rankingsError?: string | null;
   onRefreshRankings?: () => void;
   onSelectCity?: (city: CityProfile) => void;
   onNavigate?: (screen: ScreenId) => void;
@@ -61,6 +62,7 @@ export function ImpactDashboard({
   onOpenDailyBrief,
   globalRankings = null,
   rankingsLoading = false,
+  rankingsError = null,
   onRefreshRankings,
   onSelectCity,
   onNavigate,
@@ -366,57 +368,117 @@ export function ImpactDashboard({
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-xs font-semibold uppercase tracking-wider text-cyan-300 flex items-center gap-1.5">
                 <ArrowLeftRight className="w-3.5 h-3.5" />
-                Side-by-Side City Comparison ({comparedItems.length}/3 Selected via Checkboxes Below)
+                {isHi
+                  ? `शहरों की तुलना (${comparedItems.length}/3 चयनित)`
+                  : `Side-by-Side City Comparison (${comparedItems.length}/3 Selected via Checkboxes Below)`}
               </h3>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3 tabular-nums">
-              {comparedItems.map((item) => {
-                const cStyle = item.category ? getCpcbStyling(item.category) : null;
-                return (
-                  <div
-                    key={item.city.id}
-                    className="p-4 rounded-xl bg-slate-900/85 border border-slate-800 space-y-2"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <p className="text-sm font-bold text-white">{item.city.name}</p>
-                        <p className="text-[11px] text-slate-400">
-                          {item.city.state}, {item.city.country || 'India'}
-                        </p>
+              {(() => {
+                const maxCmpAqi = Math.max(50, ...comparedItems.map((c) => c.aqi ?? 0));
+                const maxCmpPm25 = Math.max(20, ...comparedItems.map((c) => c.pm25 ?? 0));
+                return comparedItems.map((item) => {
+                  const cStyle = item.category ? getCpcbStyling(item.category) : null;
+                  const aqiPct = item.aqi !== null ? Math.max(6, Math.round((item.aqi / maxCmpAqi) * 100)) : 0;
+                  const pm25Pct = item.pm25 !== null ? Math.max(6, Math.round((item.pm25 / maxCmpPm25) * 100)) : 0;
+                  return (
+                    <div
+                      key={item.city.id}
+                      className="p-4 rounded-xl bg-slate-900/85 border border-slate-800 space-y-2.5 flex flex-col justify-between"
+                    >
+                      <div className="space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <p className="text-sm font-bold text-white">{item.city.name}</p>
+                            <p className="text-[11px] text-slate-400">
+                              {item.city.state}, {item.city.country || 'India'}
+                            </p>
+                          </div>
+                          <ProvenanceBadge provenance={item.provenance} />
+                        </div>
+                        <div className="flex items-baseline gap-2">
+                          <span className="font-display text-2xl font-extrabold text-white">
+                            {item.aqi ?? '—'}
+                          </span>
+                          {cStyle && (
+                            <span className={`text-xs font-semibold ${cStyle.textClass}`}>
+                              {item.category}
+                            </span>
+                          )}
+                        </div>
+                        <div className="space-y-1.5 pt-1">
+                          <div>
+                            <div className="flex justify-between text-[10px] font-mono text-slate-400 mb-0.5">
+                              <span>AQI Scale</span>
+                              <span>{item.aqi ?? '—'}</span>
+                            </div>
+                            <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+                              <div
+                                className="h-full rounded-full transition-all"
+                                style={{ width: `${aqiPct}%`, backgroundColor: cStyle?.colorHex ?? '#38BDF8' }}
+                              />
+                            </div>
+                          </div>
+                          <div>
+                            <div className="flex justify-between text-[10px] font-mono text-slate-400 mb-0.5">
+                              <span>PM2.5 µg/m³</span>
+                              <span>{item.pm25 ?? '—'}</span>
+                            </div>
+                            <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+                              <div
+                                className="h-full rounded-full bg-cyan-400 transition-all"
+                                style={{ width: `${pm25Pct}%` }}
+                              />
+                            </div>
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-4 gap-1.5 pt-2 border-t border-slate-800 text-[10px] font-mono text-slate-300">
+                          <div>
+                            <span className="text-slate-500 block">PM2.5</span>
+                            <span>{item.pm25 ?? '—'}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-500 block">PM10</span>
+                            <span>{item.pm10 ?? '—'}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-500 block">NO₂</span>
+                            <span>{item.no2 ?? '—'}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-500 block">Dom</span>
+                            <span className="text-cyan-300">{item.dominantPollutant}</span>
+                          </div>
+                        </div>
                       </div>
-                      <ProvenanceBadge provenance={item.provenance} />
-                    </div>
-                    <div className="flex items-baseline gap-2">
-                      <span className="font-display text-2xl font-extrabold text-white">
-                        {item.aqi ?? '—'}
-                      </span>
-                      {cStyle && (
-                        <span className={`text-xs font-semibold ${cStyle.textClass}`}>
-                          {item.category}
-                        </span>
+                      {onSelectCity && onNavigate && (
+                        <div className="flex items-center gap-2 pt-2 border-t border-slate-800/80 bw-print-hidden">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSelectCity(item.city);
+                              onNavigate('dashboard');
+                            }}
+                            className="flex-1 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-slate-200"
+                          >
+                            Inspect
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSelectCity(item.city);
+                              onNavigate('globe');
+                            }}
+                            className="flex-1 py-1 rounded bg-cyan-500/15 border border-cyan-500/35 hover:bg-cyan-500/25 text-[11px] font-semibold text-cyan-300"
+                          >
+                            3D Earth
+                          </button>
+                        </div>
                       )}
                     </div>
-                    <div className="grid grid-cols-4 gap-1.5 pt-2 border-t border-slate-800 text-[10px] font-mono text-slate-300">
-                      <div>
-                        <span className="text-slate-500 block">PM2.5</span>
-                        <span>{item.pm25 ?? '—'}</span>
-                      </div>
-                      <div>
-                        <span className="text-slate-500 block">PM10</span>
-                        <span>{item.pm10 ?? '—'}</span>
-                      </div>
-                      <div>
-                        <span className="text-slate-500 block">NO₂</span>
-                        <span>{item.no2 ?? '—'}</span>
-                      </div>
-                      <div>
-                        <span className="text-slate-500 block">Dom</span>
-                        <span className="text-cyan-300">{item.dominantPollutant}</span>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
+                  );
+                });
+              })()}
             </div>
           </div>
         )}
@@ -425,6 +487,19 @@ export function ImpactDashboard({
         {rankingsLoading && filteredRankings.length === 0 ? (
           <div className="p-6 text-center text-xs text-slate-400">
             Fetching multi-city atmospheric grid from Open-Meteo CAMS...
+          </div>
+        ) : rankingsError && filteredRankings.length === 0 ? (
+          <div role="alert" className="p-6 text-center text-xs text-red-200 bg-red-500/10 rounded-xl border border-red-500/35 space-y-2">
+            <p className="font-semibold">{rankingsError}</p>
+            {onRefreshRankings && (
+              <button
+                type="button"
+                onClick={onRefreshRankings}
+                className="px-3 py-1.5 rounded-lg bg-red-600 text-white font-semibold hover:bg-red-500"
+              >
+                Retry Rankings Sync
+              </button>
+            )}
           </div>
         ) : filteredRankings.length === 0 ? (
           <div className="p-6 text-center text-xs text-slate-400 bg-slate-900/60 rounded-xl border border-slate-800">
