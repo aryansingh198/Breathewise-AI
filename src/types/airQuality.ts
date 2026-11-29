@@ -352,6 +352,8 @@ export interface OrchestrationResult {
     executionMode: 'Gemini AI';
     headline: string;
     summary: string;
+    durationMs?: number;
+    attempts?: number;
     prioritizedActions: {
       ownerAgent: AgentName;
       action: string;
@@ -374,6 +376,9 @@ export interface AgentPlanPayload {
   language?: LanguageCode;
   modelUsed: string;
   planRationale: string;
+  planFailedReason?: string;
+  planLatencyMs?: number;
+  planAttempts?: number;
   delegations: Array<{ agent: AgentName; taskDelegated: string }>;
   stages: OrchestrationResult['stages'];
   agentMessages: OrchestrationResult['agentMessages'];
@@ -440,6 +445,13 @@ export interface GlobalRankingsResponse {
   cached: boolean;
 }
 
+export interface AgentQuickTelemetry {
+  durationMs?: number;
+  attempts?: number;
+  lastRunIso?: string;
+  errorMessage?: string;
+}
+
 export interface MultiAgentWorkflowState {
   userRequest: string;
   result: OrchestrationResult | null;
@@ -454,4 +466,11 @@ export interface MultiAgentWorkflowState {
     record: AgentExecutionRecord;
     toolLog: ToolExecutionLog;
   } | null;
+  singleAgentError?: {
+    agent: AgentName;
+    message: string;
+    status: AgentTaskStatus;
+    timestampIso: string;
+  } | null;
+  agentTelemetry?: Partial<Record<AgentName | 'Final Synthesis Agent', AgentQuickTelemetry>>;
 }

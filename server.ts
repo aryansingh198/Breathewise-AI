@@ -31,8 +31,9 @@ import {
   getGeminiClient,
   getUpstreamRateLimitHeaders,
   isGeminiConfigured,
+  parseGeminiJsonSafe,
   runCachedGeminiCall,
-  withGeminiRetry,
+  withGeminiRetryMeta,
 } from './server/gemini.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -245,50 +246,54 @@ ${languageInstruction}`;
         : latestUserMessage;
 
       const guardianCacheKey = `guardian:${cityContext?.city?.id ?? 'none'}:${cityContext?.aqi ?? 0}:${language === 'hi' ? 'hi' : 'en'}:${userProfile?.sensitivity ?? ''}:${latestUserMessage.toLowerCase()}`;
-      const response = await runCachedGeminiCall(
+      const responseMeta = await runCachedGeminiCall(
         guardianCacheKey,
         () =>
-          withGeminiRetry(() =>
-            ai.models.generateContent({
-              model: GEMINI_MODEL,
-              contents: prompt,
-              config: {
-                systemInstruction,
-                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-                responseMimeType: 'application/json',
-                responseSchema: {
-                  type: Type.OBJECT,
-                  properties: {
-                    reply: {
-                      type: Type.STRING,
-                      description: 'Clear, helpful response grounded in the active city context and CPCB guidelines.',
-                    },
-                    structuredActions: {
-                      type: Type.ARRAY,
-                      description: '2 to 4 concrete immediate or daily mitigation steps.',
-                      items: {
-                        type: Type.OBJECT,
-                        properties: {
-                          title: { type: Type.STRING },
-                          timeframe: { type: Type.STRING },
-                          detail: { type: Type.STRING },
+          withGeminiRetryMeta(
+            (abortSignal) =>
+              ai.models.generateContent({
+                model: GEMINI_MODEL,
+                contents: prompt,
+                config: {
+                  abortSignal,
+                  systemInstruction,
+                  thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                  responseMimeType: 'application/json',
+                  responseSchema: {
+                    type: Type.OBJECT,
+                    properties: {
+                      reply: {
+                        type: Type.STRING,
+                        description: 'Clear, helpful response grounded in the active city context and CPCB guidelines.',
+                      },
+                      structuredActions: {
+                        type: Type.ARRAY,
+                        description: '2 to 4 concrete immediate or daily mitigation steps.',
+                        items: {
+                          type: Type.OBJECT,
+                          properties: {
+                            title: { type: Type.STRING },
+                            timeframe: { type: Type.STRING },
+                            detail: { type: Type.STRING },
+                          },
+                          required: ['title', 'timeframe', 'detail'],
                         },
-                        required: ['title', 'timeframe', 'detail'],
                       },
                     },
+                    required: ['reply', 'structuredActions'],
                   },
-                  required: ['reply', 'structuredActions'],
                 },
-              },
-            })
+              }),
+            { maxAttempts: 3, timeoutMs: 22_000, maxTotalWaitMs: 12_000 }
           ),
         30_000
       );
 
-      const parsed = JSON.parse(response.text || '{}') as {
+      const response = responseMeta.value;
+      const parsed = parseGeminiJsonSafe<{
         reply?: string;
         structuredActions?: Array<{ title: string; timeframe: string; detail: string }>;
-      };
+      }>(response.text, 'Guardian Chat');
 
       forwardRateLimitHeaders(res, extractRateLimitHeaders(response));
 
@@ -296,6 +301,8 @@ ${languageInstruction}`;
         reply: parsed.reply || 'Unable to parse structured guidance.',
         structuredActions: parsed.structuredActions || [],
         model: GEMINI_MODEL,
+        durationMs: responseMeta.durationMs,
+        attempts: responseMeta.attempts,
         timestampIso: new Date().toISOString(),
       });
     } catch (err) {
@@ -309,6 +316,7 @@ ${languageInstruction}`;
         code: formatted.code,
         retryAfterSeconds: formatted.retryAfterSeconds,
         quotaExhausted: Boolean(formatted.quotaExhausted),
+        attempts: formatted.attempts,
       });
     }
   });
@@ -323,6 +331,10 @@ ${languageInstruction}`;
       };
       if (!agent || !snapshot) {
         res.status(400).json({ error: 'agent and snapshot are required.' });
+        return;
+      }
+      if (req.query.testFault === 'server500') {
+        res.status(500).json({ error: `Simulated HTTP 500 server error for ${agent}.`, code: 'AGENT_SERVER_ERROR' });
         return;
       }
       const output = runSingleAgentStandalone({
@@ -351,6 +363,26 @@ ${languageInstruction}`;
         res.status(400).json({ error: 'userRequest and snapshot are required.' });
         return;
       }
+      const testFault = typeof req.query.testFault === 'string' ? req.query.testFault : null;
+      if (testFault === 'quota429') {
+        throw Object.assign(
+          new Error('{"error":{"code":429,"message":"Simulated planning quota exhausted","status":"RESOURCE_EXHAUSTED","details":[{"retryDelay":"25s"}]}}'),
+          { status: 429, attempts: 1 }
+        );
+      }
+      if (testFault === 'server500') {
+        throw Object.assign(new Error('Simulated HTTP 500 upstream Gemini failure in Planning'), {
+          status: 500,
+          attempts: 3,
+        });
+      }
+      if (testFault === 'timeout') {
+        throw Object.assign(new Error('Simulated Gemini Planning timeout after 22s'), {
+          statusCode: 504,
+          code: 'GEMINI_TIMEOUT',
+          attempts: 3,
+        });
+      }
       const plan = await runOrchestratorPlanPhase({
         userRequest: userRequest.trim().slice(0, 800),
         snapshot,
@@ -370,6 +402,7 @@ ${languageInstruction}`;
         code: formatted.code,
         retryAfterSeconds: formatted.retryAfterSeconds,
         quotaExhausted: Boolean(formatted.quotaExhausted),
+        attempts: formatted.attempts,
       });
     }
   });
@@ -384,6 +417,10 @@ ${languageInstruction}`;
       };
       if (!plan || !snapshot) {
         res.status(400).json({ error: 'plan and snapshot are required.' });
+        return;
+      }
+      if (req.query.testFault === 'server500') {
+        res.status(500).json({ error: 'Simulated HTTP 500 failure in tool dispatcher.', code: 'TOOL_DISPATCH_500' });
         return;
       }
       const toolsOutput = executeToolsPhase({
@@ -411,12 +448,26 @@ ${languageInstruction}`;
         res.status(400).json({ error: 'plan, toolsOutput, and snapshot are required.' });
         return;
       }
-      if (req.query.testFault === 'quota429') {
+      const testFault = typeof req.query.testFault === 'string' ? req.query.testFault : null;
+      if (testFault === 'quota429') {
         const simErr = Object.assign(
           new Error('{"error":{"code":429,"message":"Simulated quota exhausted","status":"RESOURCE_EXHAUSTED","details":[{"retryDelay":"24s"}]}}'),
-          { status: 429 }
+          { status: 429, attempts: 1 }
         );
         throw simErr;
+      }
+      if (testFault === 'server500') {
+        throw Object.assign(new Error('Simulated HTTP 500 upstream Gemini failure in Synthesis'), {
+          status: 500,
+          attempts: 3,
+        });
+      }
+      if (testFault === 'timeout') {
+        throw Object.assign(new Error('Simulated Gemini Synthesis timeout after 22s'), {
+          statusCode: 504,
+          code: 'GEMINI_TIMEOUT',
+          attempts: 3,
+        });
       }
       const finalResult = await runSynthesisAgentPhase({ plan, toolsOutput, snapshot });
       forwardRateLimitHeaders(res, getUpstreamRateLimitHeaders(finalResult));
@@ -442,6 +493,7 @@ ${languageInstruction}`;
         code: formatted.code,
         retryAfterSeconds: formatted.retryAfterSeconds,
         quotaExhausted: Boolean(formatted.quotaExhausted),
+        attempts: formatted.attempts,
         partialResult,
       });
     }
@@ -456,6 +508,10 @@ ${languageInstruction}`;
       }
       if (testFault === 'malformed') {
         res.status(200).type('application/json').send('{"broken_json": ');
+        return;
+      }
+      if (testFault === 'server500') {
+        res.status(500).json({ error: 'Simulated HTTP 500 orchestrator gateway error.', code: 'GEMINI_SERVER_ERROR' });
         return;
       }
 
@@ -494,6 +550,7 @@ ${languageInstruction}`;
         code: formatted.code,
         retryAfterSeconds: formatted.retryAfterSeconds,
         quotaExhausted: Boolean(formatted.quotaExhausted),
+        attempts: formatted.attempts,
         partialResult,
       });
     }
@@ -528,6 +585,7 @@ ${languageInstruction}`;
         code: formatted.code,
         retryAfterSeconds: formatted.retryAfterSeconds,
         quotaExhausted: Boolean(formatted.quotaExhausted),
+        attempts: formatted.attempts,
         partialResult,
       });
     }

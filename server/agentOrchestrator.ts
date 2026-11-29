@@ -14,8 +14,9 @@ import {
   extractRateLimitHeaders,
   GEMINI_MODEL,
   getGeminiClient,
+  parseGeminiJsonSafe,
   runCachedGeminiCall,
-  withGeminiRetry,
+  withGeminiRetryMeta,
 } from './gemini.ts';
 
 export interface OrchestrateInput {
@@ -32,6 +33,9 @@ export interface AgentPlanPayload {
   cityName: string;
   modelUsed: string;
   planRationale: string;
+  planFailedReason?: string;
+  planLatencyMs?: number;
+  planAttempts?: number;
   delegations: Array<{ agent: AgentName; taskDelegated: string }>;
   stages: OrchestrationResult['stages'];
   agentMessages: AgentMessage[];
@@ -274,7 +278,64 @@ export function runSingleAgentStandalone(input: {
   return { record, toolLog };
 }
 
-// Phase 1: Gemini Orchestrator Planning & Task Delegation (~15-25s)
+export function buildFallbackPlanPayload(
+  input: OrchestrateInput & { failureReason: string; planLatencyMs?: number; planAttempts?: number }
+): AgentPlanPayload {
+  const runId = `run_${Date.now().toString(36)}`;
+  const reqIso = new Date().toISOString();
+  const delegations = AGENT_DEFINITIONS.map((def) => ({
+    agent: def.agent,
+    taskDelegated: `Direct tool execution: ${def.role} for ${input.snapshot.city.name}.`,
+  }));
+
+  return {
+    runId,
+    userRequest: input.userRequest,
+    cityName: input.snapshot.city.name,
+    modelUsed: GEMINI_MODEL,
+    planRationale: `Gemini Orchestrator Planning failed (${input.failureReason}); executed all 5 deterministic domain tools directly without fabricating AI delegation.`,
+    planFailedReason: input.failureReason,
+    planLatencyMs: input.planLatencyMs,
+    planAttempts: input.planAttempts,
+    delegations,
+    stages: [
+      {
+        stage: 'User Request',
+        executionMode: 'System Input',
+        status: 'completed',
+        summary: `Received request for ${input.snapshot.city.name} (${input.snapshot.provenance}): "${input.userRequest}"`,
+        timestampIso: reqIso,
+      },
+      {
+        stage: 'Orchestrator Planning',
+        executionMode: 'Gemini AI',
+        status: 'failed',
+        summary: `Gemini planning failed: ${input.failureReason}`,
+        timestampIso: reqIso,
+      },
+      {
+        stage: 'Agent Delegation',
+        executionMode: 'Deterministic Tools',
+        status: 'completed',
+        summary: 'Direct deterministic tool dispatch across all 5 specialized agents.',
+        timestampIso: reqIso,
+      },
+    ],
+    agentMessages: delegations.map((d, idx) => ({
+      id: `msg_fb_${idx}_${Date.now().toString(36)}`,
+      fromAgent: 'Direct Tool Dispatcher (Planning Fallback)',
+      toAgent: d.agent,
+      channelMode: 'Deterministic Handoff',
+      messageType: 'delegation',
+      payloadSummary: d.taskDelegated,
+      timestampIso: reqIso,
+    })),
+    language: input.language ?? 'en',
+    createdAtIso: reqIso,
+  };
+}
+
+// Phase 1: Gemini Orchestrator Planning & Task Delegation (~4-15s)
 export async function runOrchestratorPlanPhase(input: OrchestrateInput): Promise<AgentPlanPayload> {
   const runId = `run_${Date.now().toString(36)}`;
   const ai = getGeminiClient();
@@ -297,13 +358,14 @@ export async function runOrchestratorPlanPhase(input: OrchestrateInput): Promise
 
   const cacheKey = `plan:${input.snapshot.city.id}:${input.snapshot.aqi}:${input.language ?? 'en'}:${input.familyGroups.join(',')}:${input.userRequest.trim().toLowerCase()}`;
 
-  const planningResp = await runCachedGeminiCall(
+  const planningMeta = await runCachedGeminiCall(
     cacheKey,
     () =>
-      withGeminiRetry(() =>
-        ai.models.generateContent({
-          model: GEMINI_MODEL,
-          contents: `Plan task delegation across 5 environmental agents for this user query in ${input.snapshot.city.name} (CPCB AQI: ${input.snapshot.aqi}, Category: ${input.snapshot.category}, Data Provenance: ${input.snapshot.provenance}):
+      withGeminiRetryMeta(
+        (abortSignal) =>
+          ai.models.generateContent({
+            model: GEMINI_MODEL,
+            contents: `Plan task delegation across 5 environmental agents for this user query in ${input.snapshot.city.name} (CPCB AQI: ${input.snapshot.aqi}, Category: ${input.snapshot.category}, Data Provenance: ${input.snapshot.provenance}):
 User query: "${input.userRequest}"
 Household cohorts: ${input.familyGroups.join(', ') || 'General adult'}
 
@@ -315,39 +377,42 @@ Return a crisp planRationale and specific taskDelegated strings for each of the 
 3. Lifestyle Recommendation Agent
 4. Family Guidance Agent
 5. Sustainability Impact Agent`,
-          config: {
-            systemInstruction:
-              'You are the central BreatheWise Orchestrator. Assign crisp, concrete subtasks to the 5 specialized agents without inventing sensor data.',
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-            responseMimeType: 'application/json',
-            responseSchema: {
-              type: Type.OBJECT,
-              properties: {
-                planRationale: { type: Type.STRING },
-                delegations: {
-                  type: Type.ARRAY,
-                  items: {
-                    type: Type.OBJECT,
-                    properties: {
-                      agent: { type: Type.STRING },
-                      taskDelegated: { type: Type.STRING },
+            config: {
+              abortSignal,
+              systemInstruction:
+                'You are the central BreatheWise Orchestrator. Assign crisp, concrete subtasks to the 5 specialized agents without inventing sensor data.',
+              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  planRationale: { type: Type.STRING },
+                  delegations: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        agent: { type: Type.STRING },
+                        taskDelegated: { type: Type.STRING },
+                      },
+                      required: ['agent', 'taskDelegated'],
                     },
-                    required: ['agent', 'taskDelegated'],
                   },
                 },
+                required: ['planRationale', 'delegations'],
               },
-              required: ['planRationale', 'delegations'],
             },
-          },
-        })
+          }),
+        { maxAttempts: 3, timeoutMs: 22_000, maxTotalWaitMs: 12_000 }
       ),
     30_000
   );
 
-  const planJson = JSON.parse(planningResp.text || '{}') as {
+  const planningResp = planningMeta.value;
+  const planJson = parseGeminiJsonSafe<{
     planRationale?: string;
     delegations?: Array<{ agent: string; taskDelegated: string }>;
-  };
+  }>(planningResp.text, 'Orchestrator Planning');
 
   const planTs = new Date().toISOString();
   const delegations: Array<{ agent: AgentName; taskDelegated: string }> = AGENT_DEFINITIONS.map((def) => ({
@@ -393,6 +458,8 @@ Return a crisp planRationale and specific taskDelegated strings for each of the 
       planRationale:
         planJson.planRationale ||
         'Coordinated environmental assessment across atmospheric telemetry, corridor exposure, indoor filtration, family safety, and emissions impact.',
+      planLatencyMs: planningMeta.durationMs,
+      planAttempts: planningMeta.attempts,
       delegations,
       stages,
       agentMessages,
@@ -598,7 +665,7 @@ export function executeToolsPhase(input: {
   };
 }
 
-// Phase 3: Final Synthesis Agent via Gemini (~15-25s)
+// Phase 3: Final Synthesis Agent via Gemini (~4-15s)
 export async function runSynthesisAgentPhase(input: {
   plan: AgentPlanPayload;
   toolsOutput: ReturnType<typeof executeToolsPhase>;
@@ -621,52 +688,56 @@ export async function runSynthesisAgentPhase(input: {
 
   const synthCacheKey = `synth:${input.snapshot.city.id}:${input.plan.language ?? 'en'}:${input.plan.userRequest}:${synthesisContext}`;
 
-  const synthResp = await runCachedGeminiCall(
+  const synthMeta = await runCachedGeminiCall(
     synthCacheKey,
     () =>
-      withGeminiRetry(() =>
-        ai.models.generateContent({
-          model: GEMINI_MODEL,
-          contents: `You are the Final Synthesis Agent. Combine these verified multi-agent outputs into an actionable BreatheWise environmental briefing for "${input.plan.userRequest}" in ${input.snapshot.city.name}:
+      withGeminiRetryMeta(
+        (abortSignal) =>
+          ai.models.generateContent({
+            model: GEMINI_MODEL,
+            contents: `You are the Final Synthesis Agent. Combine these verified multi-agent outputs into an actionable BreatheWise environmental briefing for "${input.plan.userRequest}" in ${input.snapshot.city.name}:
 ${synthesisContext}
 
 Strict rules:
 - Explicitly mention whether air data is ${input.snapshot.provenance} and label route/carbon figures as ESTIMATE.
 - If any agent failed or flagged unavailable telemetry, acknowledge the gap honestly without inventing its data.
 ${synthLangRule}`,
-          config: {
-            systemInstruction:
-              'You are the BreatheWise Final Synthesis Agent. Output clear, clinical, empowering environmental guidance.',
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-            responseMimeType: 'application/json',
-            responseSchema: {
-              type: Type.OBJECT,
-              properties: {
-                headline: { type: Type.STRING },
-                summary: { type: Type.STRING },
-                prioritizedActions: {
-                  type: Type.ARRAY,
-                  items: {
-                    type: Type.OBJECT,
-                    properties: {
-                      ownerAgent: { type: Type.STRING },
-                      action: { type: Type.STRING },
-                      rationale: { type: Type.STRING },
-                      dataBasis: { type: Type.STRING },
+            config: {
+              abortSignal,
+              systemInstruction:
+                'You are the BreatheWise Final Synthesis Agent. Output clear, clinical, empowering environmental guidance.',
+              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  headline: { type: Type.STRING },
+                  summary: { type: Type.STRING },
+                  prioritizedActions: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        ownerAgent: { type: Type.STRING },
+                        action: { type: Type.STRING },
+                        rationale: { type: Type.STRING },
+                        dataBasis: { type: Type.STRING },
+                      },
+                      required: ['ownerAgent', 'action', 'rationale', 'dataBasis'],
                     },
-                    required: ['ownerAgent', 'action', 'rationale', 'dataBasis'],
                   },
                 },
+                required: ['headline', 'summary', 'prioritizedActions'],
               },
-              required: ['headline', 'summary', 'prioritizedActions'],
             },
-          },
-        })
+          }),
+        { maxAttempts: 3, timeoutMs: 22_000, maxTotalWaitMs: 12_000 }
       ),
     30_000
   );
 
-  const synthJson = JSON.parse(synthResp.text || '{}') as {
+  const synthResp = synthMeta.value;
+  const synthJson = parseGeminiJsonSafe<{
     headline?: string;
     summary?: string;
     prioritizedActions?: Array<{
@@ -675,7 +746,7 @@ ${synthLangRule}`,
       rationale: string;
       dataBasis: 'LIVE DATA' | 'CAMS MODEL' | 'STALE' | 'DEMO DATA' | 'ESTIMATE' | 'FORECAST' | 'UNAVAILABLE';
     }>;
-  };
+  }>(synthResp.text, 'Final Synthesis');
 
   const synthTs = new Date().toISOString();
   const stages: OrchestrationResult['stages'] = [
@@ -695,6 +766,7 @@ ${synthLangRule}`,
   );
 
   const anyAgentFailed = input.toolsOutput.agents.some((a) => a.status === 'failed');
+  const planFailed = Boolean(input.plan.planFailedReason);
 
   return attachUpstreamRateLimitHeaders(
     {
@@ -716,13 +788,19 @@ ${synthLangRule}`,
         summary:
           synthJson.summary ||
           `Based on ${input.snapshot.provenance} AQI ${input.snapshot.aqi} (${input.snapshot.category}, CPCB scale), follow the prioritized agent guidance below.`,
+        durationMs: synthMeta.durationMs,
+        attempts: synthMeta.attempts,
         prioritizedActions: synthJson.prioritizedActions || [],
       },
       modelUsed: GEMINI_MODEL,
       totalDurationMs,
       createdAtIso: input.plan.createdAtIso,
-      workflowStatus: anyAgentFailed ? 'partial' : 'completed',
-      failedStage: anyAgentFailed ? 'Tool Execution' : undefined,
+      workflowStatus: anyAgentFailed || planFailed ? 'partial' : 'completed',
+      failedStage: anyAgentFailed
+        ? 'Tool Execution'
+        : planFailed
+          ? 'Orchestrator Planning'
+          : undefined,
       synthesisStatus: 'success',
     },
     extractRateLimitHeaders(synthResp)
@@ -735,6 +813,7 @@ export function buildPartialOrchestrationResult(input: {
   snapshot: CityAirSnapshot;
   failureSummary: string;
   synthesisStatus?: AgentTaskStatus;
+  failedStage?: string;
 }): OrchestrationResult {
   const nowIso = new Date().toISOString();
   const planStages = Array.isArray(input.toolsOutput?.stages) ? input.toolsOutput.stages : [];
@@ -765,7 +844,7 @@ export function buildPartialOrchestrationResult(input: {
     synthesizedBrief: {
       synthesisAgentName: 'Final Synthesis Agent (Withheld on Error)',
       executionMode: 'Gemini AI',
-      headline: 'Final Synthesis Pending — Partial Agent Outputs Preserved',
+      headline: 'Final Synthesis Withheld — Partial Agent Outputs Preserved',
       summary: input.failureSummary,
       prioritizedActions: [],
     },
@@ -773,7 +852,7 @@ export function buildPartialOrchestrationResult(input: {
     totalDurationMs: Number.isFinite(createdMs) ? Math.max(1, Date.now() - createdMs) : 1,
     createdAtIso: input.plan?.createdAtIso || nowIso,
     workflowStatus: 'partial',
-    failedStage: 'Recommendation Synthesis',
+    failedStage: input.failedStage || (input.plan?.planFailedReason ? 'Orchestrator Planning' : 'Recommendation Synthesis'),
     synthesisStatus: input.synthesisStatus ?? 'failed',
   };
 }
@@ -782,13 +861,45 @@ export function buildPartialOrchestrationResult(input: {
 export async function runMultiAgentOrchestration(
   input: OrchestrateInput
 ): Promise<OrchestrationResult> {
-  const plan = await runOrchestratorPlanPhase(input);
+  let plan: AgentPlanPayload;
+  try {
+    plan = await runOrchestratorPlanPhase(input);
+  } catch (planErr) {
+    const errText = planErr instanceof Error ? planErr.message : 'Planning failed';
+    const isQuota =
+      errText.includes('429') ||
+      errText.toUpperCase().includes('RESOURCE_EXHAUSTED') ||
+      (planErr as { status?: number; statusCode?: number })?.status === 429 ||
+      (planErr as { statusCode?: number })?.statusCode === 429;
+    const fallbackPlan = buildFallbackPlanPayload({
+      ...input,
+      failureReason: errText,
+    });
+    const toolsOutput = executeToolsPhase({
+      plan: fallbackPlan,
+      snapshot: input.snapshot,
+      familyGroups: input.familyGroups,
+      simulateFaultAgent: input.simulateFaultAgent,
+    });
+    const partial = buildPartialOrchestrationResult({
+      plan: fallbackPlan,
+      toolsOutput,
+      snapshot: input.snapshot,
+      failureSummary: `Orchestrator Planning halted (${errText}); all ${toolsOutput.agents.filter((a) => a.status === 'completed').length}/5 deterministic domain tools still executed and preserved.`,
+      synthesisStatus: isQuota ? '429_quota_exceeded' : 'failed',
+      failedStage: 'Orchestrator Planning',
+    });
+    (planErr as Error & { partialResult?: OrchestrationResult }).partialResult = partial;
+    throw planErr;
+  }
+
   const toolsOutput = executeToolsPhase({
     plan,
     snapshot: input.snapshot,
     familyGroups: input.familyGroups,
     simulateFaultAgent: input.simulateFaultAgent,
   });
+
   try {
     return await runSynthesisAgentPhase({
       plan,
@@ -800,16 +911,18 @@ export async function runMultiAgentOrchestration(
     const isQuota =
       errText.includes('429') ||
       errText.toUpperCase().includes('RESOURCE_EXHAUSTED') ||
-      (err as { status?: number })?.status === 429;
+      (err as { status?: number; statusCode?: number })?.status === 429 ||
+      (err as { statusCode?: number })?.statusCode === 429;
     const partial = buildPartialOrchestrationResult({
       plan,
       toolsOutput,
       snapshot: input.snapshot,
       failureSummary:
         err instanceof Error
-          ? `Final Synthesis halted (${err.message}); 5 domain agent results preserved without synthetic substitution.`
+          ? `Final Synthesis halted (${err.message}); domain agent results preserved without synthetic substitution.`
           : 'Final Synthesis failed; partial deterministic agent results preserved.',
       synthesisStatus: isQuota ? '429_quota_exceeded' : 'failed',
+      failedStage: 'Recommendation Synthesis',
     });
     (err as Error & { partialResult?: OrchestrationResult }).partialResult = partial;
     throw err;
@@ -822,13 +935,13 @@ export async function retrySingleAgent(
   snapshot: CityAirSnapshot,
   familyGroups: string[]
 ): Promise<OrchestrationResult> {
-  const ai = getGeminiClient();
   const startMs = Date.now();
   const def = AGENT_DEFINITIONS.find((d) => d.agent === agentToRetry);
   if (!def) {
     throw new Error(`Unknown agent: ${agentToRetry}`);
   }
 
+  // Always recover deterministic tool output FIRST before calling Gemini re-synthesis
   const toolRes = executeDeterministicTool(agentToRetry, snapshot, familyGroups);
   const completedAtIso = new Date().toISOString();
 
@@ -910,43 +1023,49 @@ export async function retrySingleAgent(
     .join('\n');
 
   try {
-    const synthResp = await withGeminiRetry(() =>
-      ai.models.generateContent({
-        model: GEMINI_MODEL,
-        contents: `You are the Final Synthesis Agent. Re-synthesize after retrying ${agentToRetry} for "${previousRun.userRequest}" in ${snapshot.city.name}:\n${synthesisContext}`,
-        config: {
-          systemInstruction:
-            'You are the BreatheWise Final Synthesis Agent. Incorporate the recovered agent output cleanly.',
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              headline: { type: Type.STRING },
-              summary: { type: Type.STRING },
-              prioritizedActions: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    ownerAgent: { type: Type.STRING },
-                    action: { type: Type.STRING },
-                    rationale: { type: Type.STRING },
-                    dataBasis: { type: Type.STRING },
+    const ai = getGeminiClient();
+    const synthMeta = await withGeminiRetryMeta(
+      (abortSignal) =>
+        ai.models.generateContent({
+          model: GEMINI_MODEL,
+          contents: `You are the Final Synthesis Agent. Re-synthesize after retrying ${agentToRetry} for "${previousRun.userRequest}" in ${snapshot.city.name}:\n${synthesisContext}`,
+          config: {
+            abortSignal,
+            systemInstruction:
+              'You are the BreatheWise Final Synthesis Agent. Incorporate the recovered agent output cleanly.',
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                headline: { type: Type.STRING },
+                summary: { type: Type.STRING },
+                prioritizedActions: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      ownerAgent: { type: Type.STRING },
+                      action: { type: Type.STRING },
+                      rationale: { type: Type.STRING },
+                      dataBasis: { type: Type.STRING },
+                    },
+                    required: ['ownerAgent', 'action', 'rationale', 'dataBasis'],
                   },
-                  required: ['ownerAgent', 'action', 'rationale', 'dataBasis'],
                 },
               },
+              required: ['headline', 'summary', 'prioritizedActions'],
             },
-            required: ['headline', 'summary', 'prioritizedActions'],
           },
-        },
-      })
+        }),
+      { maxAttempts: 3, timeoutMs: 22_000, maxTotalWaitMs: 12_000 }
     );
 
-    const synthJson = JSON.parse(synthResp.text || '{}') as Partial<
-      OrchestrationResult['synthesizedBrief']
-    >;
+    const synthResp = synthMeta.value;
+    const synthJson = parseGeminiJsonSafe<Partial<OrchestrationResult['synthesizedBrief']>>(
+      synthResp.text,
+      'Retry Final Synthesis'
+    );
 
     return attachUpstreamRateLimitHeaders(
       {
@@ -967,6 +1086,8 @@ export async function retrySingleAgent(
               executionMode: 'Gemini AI',
               headline: synthJson.headline,
               summary: synthJson.summary || previousRun.synthesizedBrief.summary,
+              durationMs: synthMeta.durationMs,
+              attempts: synthMeta.attempts,
               prioritizedActions:
                 synthJson.prioritizedActions || previousRun.synthesizedBrief.prioritizedActions,
             }
@@ -983,7 +1104,8 @@ export async function retrySingleAgent(
     const isQuota =
       errText.includes('429') ||
       errText.toUpperCase().includes('RESOURCE_EXHAUSTED') ||
-      (err as { status?: number })?.status === 429;
+      (err as { status?: number; statusCode?: number })?.status === 429 ||
+      (err as { statusCode?: number })?.statusCode === 429;
     recoveredPartialRun.synthesisStatus = isQuota ? '429_quota_exceeded' : 'failed';
     (err as Error & { partialResult?: OrchestrationResult }).partialResult = recoveredPartialRun;
     throw err;

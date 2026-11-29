@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -15,6 +15,7 @@ import {
   Sparkles,
   Terminal,
   Trash2,
+  WifiOff,
   XCircle,
   Zap,
 } from 'lucide-react';
@@ -24,6 +25,7 @@ import type {
   AgentExecutionRecord,
   AgentName,
   AgentPlanPayload,
+  AgentQuickTelemetry,
   AgentStatusMap,
   AgentTaskStatus,
   ApiRateLimitHeaderSnapshot,
@@ -220,8 +222,11 @@ function buildLocalPartialResult(
   toolsOutput: PendingSynthesisPayload['toolsOutput'],
   activeSnapshot: CityAirSnapshot,
   failureSummary: string,
-  synthesisStatus: AgentTaskStatus
+  synthesisStatus: AgentTaskStatus,
+  failedStageOverride?: string
 ): OrchestrationResult {
+  const effectiveFailedStage =
+    failedStageOverride ?? (plan.planFailedReason ? 'Orchestrator Planning' : 'Recommendation Synthesis');
   return {
     runId: plan.runId,
     userRequest: plan.userRequest,
@@ -254,9 +259,106 @@ function buildLocalPartialResult(
     totalDurationMs: Math.max(1, Date.now() - new Date(plan.createdAtIso).getTime()),
     createdAtIso: plan.createdAtIso,
     workflowStatus: 'partial',
-    failedStage: 'Recommendation Synthesis',
+    failedStage: effectiveFailedStage,
     synthesisStatus,
   };
+}
+
+function buildClientFallbackPlan(
+  userRequest: string,
+  activeSnapshot: CityAirSnapshot,
+  language: LanguageCode,
+  failureReason: string,
+  planLatencyMs?: number,
+  planAttempts?: number
+): AgentPlanPayload {
+  const nowIso = new Date().toISOString();
+  const runId = `run_${Date.now().toString(36)}`;
+  const delegations: Array<{ agent: AgentName; taskDelegated: string }> = [
+    {
+      agent: 'Air Intelligence Agent',
+      taskDelegated: `Analyze live/modeled pollutant metrics and hourly windows in ${activeSnapshot.city.name} for: ${userRequest}`,
+    },
+    {
+      agent: 'Location Intelligence Agent',
+      taskDelegated: `Compare commuter corridor PM2.5 dose estimates in ${activeSnapshot.city.name}.`,
+    },
+    {
+      agent: 'Lifestyle Recommendation Agent',
+      taskDelegated: `Recommend indoor HEPA & ventilation windows for AQI ${activeSnapshot.aqi} (${activeSnapshot.category}).`,
+    },
+    {
+      agent: 'Family Guidance Agent',
+      taskDelegated: 'Evaluate household exposure limits and sensitive-group precautions.',
+    },
+    {
+      agent: 'Sustainability Impact Agent',
+      taskDelegated: 'Quantify daily CO2e & tailpipe PM2.5 reduction impact of cleaner transit.',
+    },
+  ];
+  return {
+    runId,
+    userRequest,
+    cityName: activeSnapshot.city.name,
+    language,
+    modelUsed: 'gemini-4-hydrogen',
+    planRationale: `Fallback deterministic delegation after Stage 1 Planning error (${failureReason}). No fabricated AI planning summary was generated.`,
+    planFailedReason: failureReason,
+    planLatencyMs,
+    planAttempts,
+    delegations,
+    stages: [
+      {
+        stage: 'User Request',
+        executionMode: 'System Input',
+        status: 'completed',
+        summary: `Received objective for ${activeSnapshot.city.name} (${activeSnapshot.provenance} AQI ${activeSnapshot.aqi}).`,
+        timestampIso: nowIso,
+      },
+      {
+        stage: 'Orchestrator Planning',
+        executionMode: 'Gemini AI',
+        status: 'failed',
+        summary: `Gemini planning halted (${failureReason}); direct deterministic delegation preserved domain tools.`,
+        timestampIso: nowIso,
+      },
+      {
+        stage: 'Agent Delegation',
+        executionMode: 'Deterministic Tools',
+        status: 'partial',
+        summary: 'Directly dispatched all 5 specialized domain agents despite Stage 1 failure.',
+        timestampIso: nowIso,
+      },
+    ],
+    agentMessages: delegations.map((d, i) => ({
+      id: `msg_fb_${runId}_${i}`,
+      fromAgent: 'Direct Fallback Dispatcher',
+      toAgent: d.agent,
+      channelMode: 'Deterministic Handoff',
+      messageType: 'delegation',
+      payloadSummary: d.taskDelegated,
+      timestampIso: nowIso,
+    })),
+    createdAtIso: nowIso,
+  };
+}
+
+function buildTelemetryFromTools(
+  agents: AgentExecutionRecord[],
+  prev?: Partial<Record<AgentName | 'Final Synthesis Agent', AgentQuickTelemetry>>
+): Partial<Record<AgentName | 'Final Synthesis Agent', AgentQuickTelemetry>> {
+  const next: Partial<Record<AgentName | 'Final Synthesis Agent', AgentQuickTelemetry>> = {
+    ...(prev ?? {}),
+  };
+  for (const rec of agents) {
+    next[rec.agent] = {
+      durationMs: rec.durationMs,
+      attempts: Math.max(1, rec.retryCount + 1),
+      lastRunIso: rec.completedAtIso,
+      errorMessage: rec.status === 'failed' ? rec.errorMessage || rec.validationNote : undefined,
+    };
+  }
+  return next;
 }
 
 function reconstructPendingSynthesis(run: OrchestrationResult, language: LanguageCode): PendingSynthesisPayload {
@@ -309,6 +411,21 @@ export function MultiAgentControlCenter({
   const [runningSingleAgent, setRunningSingleAgent] = useState<AgentName | null>(null);
   const [logFilter, setLogFilter] = useState<'all' | 'success' | 'error'>('all');
   const [expandedJsonAgents, setExpandedJsonAgents] = useState<Record<string, boolean>>({});
+  const [isOffline, setIsOffline] = useState<boolean>(
+    typeof navigator !== 'undefined' ? !navigator.onLine : false
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleOnline = () => setIsOffline(false);
+    const handleOffline = () => setIsOffline(true);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
 
   const {
     userRequest,
@@ -321,6 +438,8 @@ export function MultiAgentControlCenter({
     quotaInfo,
     rateLimitTelemetry,
     singleAgentResult,
+    singleAgentError,
+    agentTelemetry,
   } = workflowState;
 
   const cityName = snapshot?.city.name ?? 'Delhi';
@@ -345,6 +464,7 @@ export function MultiAgentControlCenter({
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       timeoutMs: 65_000,
+      retry: { maxRetries: 1, baseDelayMs: 700 },
       body: JSON.stringify({
         plan,
         toolsOutput,
@@ -372,6 +492,15 @@ export function MultiAgentControlCenter({
           ? { code: synthRes.code || 'QUOTA_EXHAUSTED', retryAfterSeconds: synthRes.retryAfterSeconds }
           : null,
         rateLimitTelemetry: mergeRateLimitTelemetry(prev.rateLimitTelemetry, synthRes.rateLimit, isQuota),
+        agentTelemetry: {
+          ...buildTelemetryFromTools(toolsOutput.agents, prev.agentTelemetry),
+          'Final Synthesis Agent': {
+            durationMs: synthRes.latencyMs,
+            attempts: synthRes.attempts,
+            lastRunIso: new Date().toISOString(),
+            errorMessage: failureSummary,
+          },
+        },
         errorMsg: failureSummary,
       }));
       return;
@@ -381,7 +510,9 @@ export function MultiAgentControlCenter({
       ...synthRes.data,
       workflowStatus:
         synthRes.data.workflowStatus ??
-        (synthRes.data.agents.some((a) => a.status === 'failed') ? 'partial' : 'completed'),
+        (synthRes.data.agents.some((a) => a.status === 'failed') || Boolean(plan.planFailedReason)
+          ? 'partial'
+          : 'completed'),
       synthesisStatus: 'success',
     };
 
@@ -394,11 +525,29 @@ export function MultiAgentControlCenter({
       synthesisStatus: 'success',
       result: completedRun,
       executionHistory: upsertHistory(prev.executionHistory, completedRun),
+      agentTelemetry: {
+        ...buildTelemetryFromTools(completedRun.agents, prev.agentTelemetry),
+        'Final Synthesis Agent': {
+          durationMs: completedRun.synthesizedBrief.durationMs ?? synthRes.latencyMs,
+          attempts: completedRun.synthesizedBrief.attempts ?? synthRes.attempts ?? 1,
+          lastRunIso: completedRun.createdAtIso,
+        },
+      },
     }));
   }
 
   async function handleRunOrchestrator() {
     if (!snapshot || !userRequest.trim() || running) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setIsOffline(true);
+      onUpdateWorkflowState((prev) => ({
+        ...prev,
+        errorMsg:
+          'Device is offline. Cannot reach server orchestrator; existing verified results remain preserved.',
+      }));
+      return;
+    }
+
     setRunning(true);
     onUpdateWorkflowState((prev) => ({
       ...prev,
@@ -419,6 +568,7 @@ export function MultiAgentControlCenter({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         timeoutMs: 65_000,
+        retry: { maxRetries: 1, baseDelayMs: 700 },
         body: JSON.stringify({
           userRequest: userRequest.trim(),
           snapshot,
@@ -427,31 +577,52 @@ export function MultiAgentControlCenter({
         }),
       });
 
-      if (!planRes.ok || !planRes.data) {
-        const isQuota = planRes.status === 429 || planRes.code === 'QUOTA_EXHAUSTED';
+      // Handle offline / network down cleanly without wiping preserved results
+      if (planRes.isOffline || (planRes.status === 0 && typeof navigator !== 'undefined' && !navigator.onLine)) {
+        setIsOffline(true);
         onUpdateWorkflowState((prev) => ({
           ...prev,
-          agentTaskStatuses: createUniformAgentStatuses(isQuota ? '429_quota_exceeded' : 'failed'),
-          synthesisStatus: isQuota ? '429_quota_exceeded' : 'failed',
-          quotaInfo: isQuota
-            ? { code: planRes.code || 'QUOTA_EXHAUSTED', retryAfterSeconds: planRes.retryAfterSeconds }
-            : null,
-          rateLimitTelemetry: mergeRateLimitTelemetry(prev.rateLimitTelemetry, planRes.rateLimit, isQuota),
-          errorMsg: planRes.error || `Planning stage failed (HTTP ${planRes.status}).`,
+          agentTaskStatuses: prev.result ? deriveStatusesFromAgentRecords(prev.result.agents) : createUniformAgentStatuses('failed'),
+          synthesisStatus: prev.result ? prev.synthesisStatus : 'failed',
+          errorMsg: planRes.error || 'Device went offline during Stage 1 Planning.',
         }));
         return;
       }
 
-      onUpdateWorkflowState((prev) => ({
-        ...prev,
-        rateLimitTelemetry: mergeRateLimitTelemetry(prev.rateLimitTelemetry, planRes.rateLimit, false),
-      }));
+      const planFailed = !planRes.ok || !planRes.data;
+      const isPlanQuota = planRes.status === 429 || planRes.code === 'QUOTA_EXHAUSTED';
+      const isPlanAuthError =
+        planRes.code === 'API_KEY_MISSING' ||
+        planRes.code === 'API_KEY_INVALID' ||
+        planRes.status === 401 ||
+        planRes.status === 403;
+
+      // Never cascade a Stage 1 Gemini error to kill all 5 deterministic domain agents!
+      const effectivePlan: AgentPlanPayload = planRes.ok && planRes.data
+        ? planRes.data
+        : buildClientFallbackPlan(
+            userRequest.trim(),
+            snapshot,
+            language,
+            planRes.error || `Planning stage failed (HTTP ${planRes.status}).`,
+            planRes.latencyMs,
+            planRes.attempts
+          );
+
+      if (!planFailed) {
+        onUpdateWorkflowState((prev) => ({
+          ...prev,
+          rateLimitTelemetry: mergeRateLimitTelemetry(prev.rateLimitTelemetry, planRes.rateLimit, false),
+        }));
+      }
 
       // Phase 2: Deterministic Tool Execution + Agent-to-Agent Handoffs + Validation
       setPhaseLabel(
         isHi
           ? 'चरण 4–5/6: 5 डिटरमिनिस्टिक एजेंट टूल्स और सत्यापन...'
-          : 'Stage 4–5/6: Executing 5 Deterministic Agent Tools & A2A Handoff Validation...'
+          : planFailed
+            ? 'Stage 4–5/6: Planning degraded — running 5 Deterministic Agent Tools directly...'
+            : 'Stage 4–5/6: Executing 5 Deterministic Agent Tools & A2A Handoff Validation...'
       );
       const toolsRes = await fetchJsonSafe<PendingSynthesisPayload['toolsOutput']>(
         '/api/agents/execute-tools',
@@ -459,8 +630,9 @@ export function MultiAgentControlCenter({
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           timeoutMs: 15_000,
+          retry: { maxRetries: 2, baseDelayMs: 500 },
           body: JSON.stringify({
-            plan: planRes.data,
+            plan: effectivePlan,
             snapshot,
             familyGroups,
             simulateFaultAgent: simulateFault ? 'Location Intelligence Agent' : null,
@@ -469,6 +641,8 @@ export function MultiAgentControlCenter({
       );
 
       if (!toolsRes.ok || !toolsRes.data) {
+        const isToolsOffline = Boolean(toolsRes.isOffline);
+        if (isToolsOffline) setIsOffline(true);
         const isQuota = toolsRes.status === 429 || toolsRes.code === 'QUOTA_EXHAUSTED';
         onUpdateWorkflowState((prev) => ({
           ...prev,
@@ -480,15 +654,58 @@ export function MultiAgentControlCenter({
         return;
       }
 
-      const planData = planRes.data;
       const toolsData = toolsRes.data;
       const nextAgentStatuses = deriveStatusesFromAgentRecords(toolsData.agents, 'pending');
+      const nextTelemetry = buildTelemetryFromTools(toolsData.agents, agentTelemetry);
+
+      // If Stage 1 failed due to 429 quota or missing/invalid API key, preserve 5 domain tools without wasting a doomed Synthesis call
+      if (planFailed && (isPlanQuota || isPlanAuthError)) {
+        const nextSynthStatus: AgentTaskStatus = isPlanQuota ? '429_quota_exceeded' : 'failed';
+        const failureSummary =
+          planRes.error || `Orchestrator Planning failed (HTTP ${planRes.status}).`;
+        const partialPreserved = buildLocalPartialResult(
+          effectivePlan,
+          toolsData,
+          snapshot,
+          `${failureSummary} All ${toolsData.agents.filter((a) => a.status === 'completed').length}/5 deterministic domain tools executed and remain preserved.`,
+          nextSynthStatus,
+          'Orchestrator Planning'
+        );
+
+        onUpdateWorkflowState((prev) => ({
+          ...prev,
+          agentTaskStatuses: nextAgentStatuses,
+          synthesisStatus: nextSynthStatus,
+          pendingSynthesis: { plan: effectivePlan, toolsOutput: toolsData },
+          quotaInfo: isPlanQuota
+            ? { code: planRes.code || 'QUOTA_EXHAUSTED', retryAfterSeconds: planRes.retryAfterSeconds }
+            : null,
+          rateLimitTelemetry: mergeRateLimitTelemetry(prev.rateLimitTelemetry, planRes.rateLimit, isPlanQuota),
+          agentTelemetry: {
+            ...nextTelemetry,
+            'Final Synthesis Agent': {
+              durationMs: planRes.latencyMs,
+              attempts: planRes.attempts,
+              lastRunIso: new Date().toISOString(),
+              errorMessage: failureSummary,
+            },
+          },
+          result: partialPreserved,
+          executionHistory: upsertHistory(prev.executionHistory, partialPreserved),
+          errorMsg: `${failureSummary} (5/5 deterministic agent tools preserved — use Retry Synthesis Only to complete Stage 6.)`,
+        }));
+        return;
+      }
+
       const provisionalPartial = buildLocalPartialResult(
-        planData,
+        effectivePlan,
         toolsData,
         snapshot,
-        'Stage 6/6 Final Synthesis pending or awaiting recovery.',
-        'pending'
+        planFailed
+          ? `Stage 1 Planning degraded (${planRes.error}); attempting Final Synthesis with preserved domain tools.`
+          : 'Stage 6/6 Final Synthesis pending or awaiting recovery.',
+        'pending',
+        planFailed ? 'Orchestrator Planning' : undefined
       );
 
       // Immediately store partial Phase 1+2 state so any network/quota drop in Phase 3 preserves verified tools
@@ -496,14 +713,15 @@ export function MultiAgentControlCenter({
         ...prev,
         agentTaskStatuses: nextAgentStatuses,
         synthesisStatus: 'pending',
-        pendingSynthesis: { plan: planData, toolsOutput: toolsData },
+        pendingSynthesis: { plan: effectivePlan, toolsOutput: toolsData },
         rateLimitTelemetry: mergeRateLimitTelemetry(prev.rateLimitTelemetry, toolsRes.rateLimit, false),
+        agentTelemetry: nextTelemetry,
         result: provisionalPartial,
         executionHistory: upsertHistory(prev.executionHistory, provisionalPartial),
       }));
 
       // Phase 3: Final Synthesis Agent via Gemini AI
-      await runSynthesisStep(planData, toolsData, snapshot);
+      await runSynthesisStep(effectivePlan, toolsData, snapshot);
     } finally {
       setRunning(false);
       setPhaseLabel('');
@@ -512,9 +730,14 @@ export function MultiAgentControlCenter({
 
   async function handleRetrySynthesisOnly() {
     if (!snapshot || running) return;
-    const effectivePending =
-      pendingSynthesis ?? (result ? reconstructPendingSynthesis(result, language) : null);
-    if (!effectivePending) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setIsOffline(true);
+      onUpdateWorkflowState((prev) => ({
+        ...prev,
+        errorMsg: 'Device is offline. Cannot execute Final Synthesis Agent until reconnected.',
+      }));
+      return;
+    }
 
     setRunning(true);
     onUpdateWorkflowState((prev) => ({
@@ -523,7 +746,70 @@ export function MultiAgentControlCenter({
       quotaInfo: null,
       synthesisStatus: 'pending',
     }));
+
     try {
+      let effectivePending =
+        pendingSynthesis ?? (result ? reconstructPendingSynthesis(result, language) : null);
+
+      // Allow independent Final Synthesis execution even before a full workflow has run
+      if (!effectivePending) {
+        setPhaseLabel(
+          isHi
+            ? 'अंतिम संश्लेषण के लिए 5 डोमेन टूल्स एकत्र किए जा रहे हैं...'
+            : 'Gathering 5 verified domain tool outputs for independent Final Synthesis...'
+        );
+        const directPlan = buildClientFallbackPlan(
+          userRequest.trim() || PRESET_REQUESTS[0],
+          snapshot,
+          language,
+          'Independent Final Synthesis execution requested directly.'
+        );
+        directPlan.planFailedReason = undefined;
+        directPlan.stages = directPlan.stages.map((s) =>
+          s.stage === 'Orchestrator Planning'
+            ? {
+                ...s,
+                status: 'completed',
+                summary: 'Skipped directly to verified deterministic delegation for independent synthesis.',
+              }
+            : s.stage === 'Agent Delegation'
+              ? { ...s, status: 'completed', summary: 'Dispatched 5 domain tools for synthesis input.' }
+              : s
+        );
+
+        const toolsRes = await fetchJsonSafe<PendingSynthesisPayload['toolsOutput']>(
+          '/api/agents/execute-tools',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            timeoutMs: 15_000,
+            retry: { maxRetries: 2, baseDelayMs: 500 },
+            body: JSON.stringify({
+              plan: directPlan,
+              snapshot,
+              familyGroups,
+              simulateFaultAgent: simulateFault ? 'Location Intelligence Agent' : null,
+            }),
+          }
+        );
+
+        if (!toolsRes.ok || !toolsRes.data) {
+          onUpdateWorkflowState((prev) => ({
+            ...prev,
+            synthesisStatus: 'failed',
+            errorMsg: toolsRes.error || 'Failed to gather deterministic tool outputs for synthesis.',
+          }));
+          return;
+        }
+        effectivePending = { plan: directPlan, toolsOutput: toolsRes.data };
+        onUpdateWorkflowState((prev) => ({
+          ...prev,
+          agentTaskStatuses: deriveStatusesFromAgentRecords(toolsRes.data!.agents),
+          pendingSynthesis: effectivePending,
+          agentTelemetry: buildTelemetryFromTools(toolsRes.data!.agents, prev.agentTelemetry),
+        }));
+      }
+
       await runSynthesisStep(effectivePending.plan, effectivePending.toolsOutput, snapshot);
     } finally {
       setRunning(false);
@@ -533,10 +819,36 @@ export function MultiAgentControlCenter({
 
   async function handleRunSingleAgent(agentName: AgentName) {
     if (!snapshot || runningSingleAgent) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setIsOffline(true);
+      const offlineMsg = `Device is offline. Cannot run ${agentName}.`;
+      onUpdateWorkflowState((prev) => ({
+        ...prev,
+        singleAgentResult: null,
+        singleAgentError: {
+          agent: agentName,
+          message: offlineMsg,
+          status: 'failed',
+          timestampIso: new Date().toISOString(),
+        },
+        agentTelemetry: {
+          ...(prev.agentTelemetry ?? {}),
+          [agentName]: {
+            ...(prev.agentTelemetry?.[agentName] ?? {}),
+            lastRunIso: new Date().toISOString(),
+            errorMessage: offlineMsg,
+          },
+        },
+        errorMsg: offlineMsg,
+      }));
+      return;
+    }
+
     setRunningSingleAgent(agentName);
     onUpdateWorkflowState((prev) => ({
       ...prev,
       errorMsg: null,
+      singleAgentError: null,
       agentTaskStatuses: { ...prev.agentTaskStatuses, [agentName]: 'pending' },
     }));
 
@@ -548,6 +860,7 @@ export function MultiAgentControlCenter({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         timeoutMs: 15_000,
+        retry: { maxRetries: 2, baseDelayMs: 450 },
         body: JSON.stringify({
           agent: agentName,
           taskDelegated: userRequest.trim(),
@@ -557,27 +870,56 @@ export function MultiAgentControlCenter({
       });
 
       if (!res.ok || !res.data) {
+        if (res.isOffline) setIsOffline(true);
         const isQuota = res.status === 429 || res.code === 'QUOTA_EXHAUSTED';
+        const failStatus: AgentTaskStatus = isQuota ? '429_quota_exceeded' : 'failed';
+        const errText = res.error || `Independent run for ${agentName} failed (HTTP ${res.status}).`;
         onUpdateWorkflowState((prev) => ({
           ...prev,
+          singleAgentResult: null,
+          singleAgentError: {
+            agent: agentName,
+            message: errText,
+            status: failStatus,
+            timestampIso: new Date().toISOString(),
+          },
           agentTaskStatuses: {
             ...prev.agentTaskStatuses,
-            [agentName]: isQuota ? '429_quota_exceeded' : 'failed',
+            [agentName]: failStatus,
+          },
+          agentTelemetry: {
+            ...(prev.agentTelemetry ?? {}),
+            [agentName]: {
+              durationMs: res.latencyMs,
+              attempts: res.attempts,
+              lastRunIso: new Date().toISOString(),
+              errorMessage: errText,
+            },
           },
           quotaInfo: isQuota
             ? { code: res.code || 'QUOTA_EXHAUSTED', retryAfterSeconds: res.retryAfterSeconds }
             : prev.quotaInfo,
           rateLimitTelemetry: mergeRateLimitTelemetry(prev.rateLimitTelemetry, res.rateLimit, isQuota),
-          errorMsg: res.error || `Independent run for ${agentName} failed.`,
+          errorMsg: errText,
         }));
         return;
       }
 
       const nextStatus: AgentTaskStatus =
         res.data.record.status === 'failed' ? 'failed' : 'success';
+      const rec = res.data.record;
       onUpdateWorkflowState((prev) => ({
         ...prev,
+        singleAgentError: null,
         agentTaskStatuses: { ...prev.agentTaskStatuses, [agentName]: nextStatus },
+        agentTelemetry: {
+          ...(prev.agentTelemetry ?? {}),
+          [agentName]: {
+            durationMs: rec.durationMs,
+            attempts: res.attempts ?? 1,
+            lastRunIso: rec.completedAtIso,
+          },
+        },
         rateLimitTelemetry: mergeRateLimitTelemetry(prev.rateLimitTelemetry, res.rateLimit, false),
         singleAgentResult: res.data ?? null,
       }));
@@ -587,7 +929,21 @@ export function MultiAgentControlCenter({
   }
 
   async function handleRetryAgent(agentName: AgentName) {
-    if (!result || !snapshot || retryingAgent) return;
+    if (!result || !snapshot || retryingAgent) {
+      if (!result && snapshot) {
+        await handleRunSingleAgent(agentName);
+      }
+      return;
+    }
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setIsOffline(true);
+      onUpdateWorkflowState((prev) => ({
+        ...prev,
+        errorMsg: `Device is offline. Cannot retry ${agentName} until reconnected; existing outputs remain preserved.`,
+      }));
+      return;
+    }
+
     setRetryingAgent(agentName);
     onUpdateWorkflowState((prev) => ({
       ...prev,
@@ -603,6 +959,7 @@ export function MultiAgentControlCenter({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         timeoutMs: 65_000,
+        retry: { maxRetries: 1, baseDelayMs: 600 },
         body: JSON.stringify({
           previousRun: result,
           agentToRetry: agentName,
@@ -612,8 +969,10 @@ export function MultiAgentControlCenter({
       });
 
       if (!res.ok || !res.data) {
+        if (res.isOffline) setIsOffline(true);
         const isQuota = res.status === 429 || res.code === 'QUOTA_EXHAUSTED';
         const nextSynthStatus: AgentTaskStatus = isQuota ? '429_quota_exceeded' : 'failed';
+        const errText = res.error || `Retry failed (HTTP ${res.status}).`;
 
         if (res.data?.partialResult) {
           const partial = {
@@ -628,14 +987,22 @@ export function MultiAgentControlCenter({
             agentTaskStatuses: deriveStatusesFromAgentRecords(partial.agents),
             synthesisStatus: nextSynthStatus,
             pendingSynthesis: reconstructPendingSynthesis(partial, language),
+            agentTelemetry: {
+              ...buildTelemetryFromTools(partial.agents, prev.agentTelemetry),
+              'Final Synthesis Agent': {
+                durationMs: res.latencyMs,
+                attempts: res.attempts,
+                lastRunIso: new Date().toISOString(),
+                errorMessage: errText,
+              },
+            },
             quotaInfo: isQuota
               ? { code: res.code || 'QUOTA_EXHAUSTED', retryAfterSeconds: res.retryAfterSeconds }
               : null,
             rateLimitTelemetry: mergeRateLimitTelemetry(prev.rateLimitTelemetry, res.rateLimit, isQuota),
-            errorMsg: res.error || `Retry failed (HTTP ${res.status}).`,
+            errorMsg: `${errText} (${agentName} tool output was recovered and preserved locally.)`,
           }));
         } else {
-          // Even when gateway returns HTTP 500 HTML / offline / timeout (no JSON partialResult), preserve existing result & pendingSynthesis
           onUpdateWorkflowState((prev) => ({
             ...prev,
             agentTaskStatuses: {
@@ -643,11 +1010,20 @@ export function MultiAgentControlCenter({
               [agentName]: isQuota ? '429_quota_exceeded' : 'failed',
             },
             synthesisStatus: nextSynthStatus,
+            agentTelemetry: {
+              ...(prev.agentTelemetry ?? {}),
+              [agentName]: {
+                durationMs: res.latencyMs,
+                attempts: res.attempts,
+                lastRunIso: new Date().toISOString(),
+                errorMessage: errText,
+              },
+            },
             quotaInfo: isQuota
               ? { code: res.code || 'QUOTA_EXHAUSTED', retryAfterSeconds: res.retryAfterSeconds }
               : null,
             rateLimitTelemetry: mergeRateLimitTelemetry(prev.rateLimitTelemetry, res.rateLimit, isQuota),
-            errorMsg: res.error || `Retry failed (HTTP ${res.status}). Previous outputs preserved.`,
+            errorMsg: errText,
           }));
         }
         return;
@@ -670,6 +1046,14 @@ export function MultiAgentControlCenter({
         result: recoveredRun,
         executionHistory: upsertHistory(prev.executionHistory, recoveredRun),
         agentTaskStatuses: deriveStatusesFromAgentRecords(recoveredRun.agents),
+        agentTelemetry: {
+          ...buildTelemetryFromTools(recoveredRun.agents, prev.agentTelemetry),
+          'Final Synthesis Agent': {
+            durationMs: recoveredRun.synthesizedBrief.durationMs ?? res.latencyMs,
+            attempts: recoveredRun.synthesizedBrief.attempts ?? res.attempts ?? 1,
+            lastRunIso: new Date().toISOString(),
+          },
+        },
         synthesisStatus: 'success',
       }));
     } finally {
@@ -862,57 +1246,155 @@ export function MultiAgentControlCenter({
             {ALL_AGENTS.map((item) => {
               const taskStatus = agentTaskStatuses[item.agent];
               const isActivelyRunning =
-                runningSingleAgent === item.agent || (running && taskStatus === 'pending');
+                runningSingleAgent === item.agent ||
+                retryingAgent === item.agent ||
+                (running && taskStatus === 'pending');
               const styleCfg = AGENT_STATUS_STYLES[taskStatus];
+              const tel = agentTelemetry?.[item.agent];
+              const recInResult = result?.agents.find((a) => a.agent === item.agent);
+              const displayMs = tel?.durationMs ?? recInResult?.durationMs;
+              const displayErr = tel?.errorMessage ?? recInResult?.errorMessage;
+              const hasFailed = taskStatus === 'failed' || taskStatus === '429_quota_exceeded';
+
               return (
-                <button
+                <div
                   key={item.agent}
-                  type="button"
-                  disabled={!snapshot || runningSingleAgent !== null}
-                  onClick={() => handleRunSingleAgent(item.agent)}
                   aria-label={`${item.agent} — ${styleCfg.enLabel}`}
-                  className={`p-3 rounded-xl border hover:border-cyan-400 text-left transition-colors disabled:opacity-40 flex flex-col justify-between gap-2 ${styleCfg.cardClass}`}
+                  className={`p-3 rounded-xl border transition-colors flex flex-col justify-between gap-2 ${styleCfg.cardClass}`}
                 >
                   <div className="space-y-1">
                     <p className="text-xs font-bold text-white leading-snug">{item.agent}</p>
                     <p className="text-[11px] text-slate-400 leading-snug">
-                      {runningSingleAgent === item.agent ? 'Running tool...' : item.scope}
+                      {runningSingleAgent === item.agent
+                        ? 'Running tool...'
+                        : retryingAgent === item.agent
+                          ? 'Retrying...'
+                          : item.scope}
                     </p>
+                    {(typeof displayMs === 'number' || typeof tel?.attempts === 'number') && (
+                      <p className="text-[10px] font-mono tabular-nums text-cyan-300/90">
+                        {typeof displayMs === 'number' ? `${displayMs} ms` : '—'}
+                        {typeof tel?.attempts === 'number' && tel.attempts > 1 ? ` · ${tel.attempts}x` : ''}
+                      </p>
+                    )}
+                    {displayErr && (
+                      <p className="text-[10px] text-red-300 line-clamp-2" title={displayErr}>
+                        {displayErr}
+                      </p>
+                    )}
                   </div>
-                  <div className="flex items-center justify-between gap-1 pt-1">
-                    <AgentStatusIndicator
-                      status={taskStatus}
-                      isHi={isHi}
-                      active={isActivelyRunning}
-                    />
+                  <div className="space-y-1.5 pt-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <AgentStatusIndicator
+                        status={taskStatus}
+                        isHi={isHi}
+                        active={isActivelyRunning}
+                      />
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={!snapshot || runningSingleAgent !== null || retryingAgent !== null}
+                        onClick={() => handleRunSingleAgent(item.agent)}
+                        className="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1 rounded-lg border border-slate-700 bg-slate-900/90 text-[10px] font-semibold text-slate-200 hover:border-cyan-400 disabled:opacity-40"
+                      >
+                        <Play className="w-2.5 h-2.5" />
+                        Run
+                      </button>
+                      {hasFailed && (
+                        <button
+                          type="button"
+                          disabled={!snapshot || runningSingleAgent !== null || retryingAgent !== null}
+                          onClick={() =>
+                            result && recInResult?.status === 'failed'
+                              ? handleRetryAgent(item.agent)
+                              : handleRunSingleAgent(item.agent)
+                          }
+                          className="inline-flex items-center justify-center gap-1 px-2 py-1 rounded-lg bg-red-600 text-white text-[10px] font-semibold hover:bg-red-500 disabled:opacity-40"
+                        >
+                          <RotateCcw className="w-2.5 h-2.5" />
+                          Retry
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </button>
+                </div>
               );
             })}
 
             {/* 6th Status Card: Final Synthesis Agent */}
-            <div
-              className={`p-3 rounded-xl border flex flex-col justify-between gap-2 ${AGENT_STATUS_STYLES[synthesisStatus].cardClass}`}
-            >
-              <div className="space-y-1">
-                <p className="text-xs font-bold text-white leading-snug">
-                  Final Synthesis Agent
-                </p>
-                <p className="text-[11px] text-slate-400 leading-snug">
-                  Gemini Stage 6 action synthesis
-                </p>
-              </div>
-              <div className="flex items-center justify-between gap-1 pt-1">
-                <AgentStatusIndicator
-                  status={synthesisStatus}
-                  isHi={isHi}
-                  active={running && synthesisStatus === 'pending'}
-                />
-              </div>
-            </div>
+            {(() => {
+              const synthTel = agentTelemetry?.['Final Synthesis Agent'];
+              const synthMs = synthTel?.durationMs ?? result?.synthesizedBrief?.durationMs;
+              const synthAttempts = synthTel?.attempts ?? result?.synthesizedBrief?.attempts;
+              const synthErr = synthTel?.errorMessage;
+              const synthFailed = synthesisStatus === 'failed' || synthesisStatus === '429_quota_exceeded';
+
+              return (
+                <div
+                  className={`p-3 rounded-xl border flex flex-col justify-between gap-2 ${AGENT_STATUS_STYLES[synthesisStatus].cardClass}`}
+                >
+                  <div className="space-y-1">
+                    <p className="text-xs font-bold text-white leading-snug">
+                      Final Synthesis Agent
+                    </p>
+                    <p className="text-[11px] text-slate-400 leading-snug">
+                      Gemini Stage 6 action synthesis
+                    </p>
+                    {(typeof synthMs === 'number' || typeof synthAttempts === 'number') && (
+                      <p className="text-[10px] font-mono tabular-nums text-cyan-300/90">
+                        {typeof synthMs === 'number' ? `${synthMs} ms` : '—'}
+                        {typeof synthAttempts === 'number' ? ` · ${synthAttempts} attempt${synthAttempts === 1 ? '' : 's'}` : ''}
+                      </p>
+                    )}
+                    {synthErr && (
+                      <p className="text-[10px] text-red-300 line-clamp-2" title={synthErr}>
+                        {synthErr}
+                      </p>
+                    )}
+                  </div>
+                  <div className="space-y-1.5 pt-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <AgentStatusIndicator
+                        status={synthesisStatus}
+                        isHi={isHi}
+                        active={running && synthesisStatus === 'pending'}
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      disabled={!snapshot || running}
+                      onClick={handleRetrySynthesisOnly}
+                      className={`w-full inline-flex items-center justify-center gap-1 px-2 py-1 rounded-lg text-[10px] font-semibold disabled:opacity-40 ${
+                        synthFailed
+                          ? 'bg-cyan-500 text-slate-950 hover:bg-cyan-400'
+                          : 'border border-slate-700 bg-slate-900/90 text-slate-200 hover:border-cyan-400'
+                      }`}
+                    >
+                      <RotateCcw className="w-2.5 h-2.5" />
+                      {synthFailed ? 'Retry Synthesis' : 'Run Synthesis'}
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         </div>
       </section>
+
+      {isOffline && (
+        <div
+          role="status"
+          className="bw-card rounded-2xl p-4 border-amber-500/40 bg-amber-500/15 flex items-center gap-3 text-xs text-amber-100"
+        >
+          <WifiOff className="w-4 h-4 text-amber-300 shrink-0" />
+          <span>
+            {isHi
+              ? 'आपका डिवाइस ऑफ़लाइन है। पिछले सत्यापित एजेंट परिणाम सुरक्षित हैं; पुनः कनेक्ट होने पर फिर प्रयास करें।'
+              : 'Network Offline Detected: Live Gemini & API requests cannot complete while offline. Any previously verified outputs and execution history remain safely preserved.'}
+          </span>
+        </div>
+      )}
 
       {/* Execution History Inspector */}
       {executionHistory.length > 0 && (
@@ -953,10 +1435,18 @@ export function MultiAgentControlCenter({
                     <span className="text-slate-400">{item.runId}</span>
                     <span
                       className={`font-bold uppercase ${
-                        isPartial ? 'text-amber-300' : 'text-emerald-300'
+                        item.workflowStatus === 'failed'
+                          ? 'text-red-300'
+                          : isPartial
+                            ? 'text-amber-300'
+                            : 'text-emerald-300'
                       }`}
                     >
-                      {isPartial ? 'Partial Preserved' : 'Completed'}
+                      {item.workflowStatus === 'failed'
+                        ? 'Failed'
+                        : isPartial
+                          ? 'Partial Preserved'
+                          : 'Completed'}
                     </span>
                   </div>
                   <p className="text-xs font-bold text-white mt-1 truncate">
@@ -965,7 +1455,8 @@ export function MultiAgentControlCenter({
                   <p className="text-[11px] text-slate-400 truncate mt-0.5">{item.userRequest}</p>
                   <p className="text-[10px] font-mono text-slate-500 mt-1 tabular-nums">
                     {new Date(item.createdAtIso).toLocaleTimeString()} ·{' '}
-                    {item.agents.filter((a) => a.status === 'completed').length}/5 tools
+                    {item.agents.filter((a) => a.status === 'completed').length}/5 tools ·{' '}
+                    {item.totalDurationMs} ms
                   </p>
                 </button>
               );
@@ -1020,6 +1511,30 @@ export function MultiAgentControlCenter({
         </div>
       )}
 
+      {/* Standalone Agent Error Panel */}
+      {singleAgentError && (
+        <section className="bw-card rounded-2xl p-5 border-red-500/40 bg-red-500/10 flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <XCircle className="w-4 h-4 text-red-300 shrink-0" />
+              <h2 className="font-display text-sm font-bold text-white">
+                Standalone Run Failed: {singleAgentError.agent}
+              </h2>
+            </div>
+            <p className="text-xs text-red-200">{singleAgentError.message}</p>
+          </div>
+          <button
+            type="button"
+            disabled={!snapshot || runningSingleAgent !== null}
+            onClick={() => handleRunSingleAgent(singleAgentError.agent)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 text-white text-xs font-semibold hover:bg-red-500 disabled:opacity-50"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            Retry {singleAgentError.agent}
+          </button>
+        </section>
+      )}
+
       {/* Standalone Agent Output Card */}
       {singleAgentResult && (
         <section className="bw-card rounded-2xl p-5 border-emerald-500/35 bg-emerald-500/10 space-y-3">
@@ -1034,6 +1549,15 @@ export function MultiAgentControlCenter({
               <span>Deterministic Tool: {singleAgentResult.toolLog.toolName}</span>
               <span aria-hidden="true">·</span>
               <span>{singleAgentResult.record.durationMs} ms</span>
+              <button
+                type="button"
+                disabled={!snapshot || runningSingleAgent !== null}
+                onClick={() => handleRunSingleAgent(singleAgentResult.record.agent)}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-emerald-500/40 bg-slate-900 text-emerald-200 font-sans text-[10px] font-semibold hover:border-cyan-400 ml-1"
+              >
+                <RotateCcw className="w-2.5 h-2.5" />
+                Run Again
+              </button>
             </div>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
@@ -1241,6 +1765,12 @@ export function MultiAgentControlCenter({
                             {ag.validationNote}
                           </span>
                         </div>
+                        {ag.errorMessage && (
+                          <div className="p-2 rounded-lg bg-red-500/15 border border-red-500/35 text-[11px] text-red-200">
+                            <span className="font-semibold">Error: </span>
+                            {ag.errorMessage}
+                          </div>
+                        )}
                       </div>
 
                       {jsonExpanded && (
@@ -1256,6 +1786,7 @@ export function MultiAgentControlCenter({
                               outputSummary: ag.outputSummary,
                               durationMs: ag.durationMs,
                               retryCount: ag.retryCount,
+                              errorMessage: ag.errorMessage,
                               startedAtIso: ag.startedAtIso,
                               completedAtIso: ag.completedAtIso,
                             },
@@ -1283,17 +1814,33 @@ export function MultiAgentControlCenter({
                           {jsonExpanded ? 'Hide JSON' : 'Inspect JSON'}
                         </button>
 
-                        {isFailed && (
-                          <button
-                            type="button"
-                            onClick={() => handleRetryAgent(ag.agent)}
-                            disabled={retryingAgent === ag.agent}
-                            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-red-600 text-white font-sans text-xs font-semibold hover:bg-red-500 disabled:opacity-50"
-                          >
-                            <RotateCcw className="w-3 h-3" />
-                            {retryingAgent === ag.agent ? 'Retrying...' : 'Retry Agent'}
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleRunSingleAgent(ag.agent)}
+                          disabled={!snapshot || runningSingleAgent === ag.agent}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-700 bg-slate-900 text-slate-200 font-sans text-[11px] font-semibold hover:border-cyan-400 disabled:opacity-50"
+                        >
+                          <Play className="w-3 h-3" />
+                          {runningSingleAgent === ag.agent ? 'Running...' : 'Run Solo'}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleRetryAgent(ag.agent)}
+                          disabled={retryingAgent === ag.agent || !snapshot}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg font-sans text-xs font-semibold disabled:opacity-50 ${
+                            isFailed
+                              ? 'bg-red-600 text-white hover:bg-red-500'
+                              : 'border border-cyan-500/40 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/25'
+                          }`}
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          {retryingAgent === ag.agent
+                            ? 'Retrying...'
+                            : isFailed
+                              ? 'Retry Agent'
+                              : 'Re-run + Synth'}
+                        </button>
                       </div>
                     </div>
                   </div>
@@ -1362,13 +1909,30 @@ export function MultiAgentControlCenter({
                   <span className="text-[11px] font-semibold text-cyan-300 block">
                     {result.synthesizedBrief.synthesisAgentName || 'Final Synthesis Agent'} ·{' '}
                     {result.synthesizedBrief.executionMode || 'Gemini AI'}
+                    {typeof result.synthesizedBrief.durationMs === 'number'
+                      ? ` · ${result.synthesizedBrief.durationMs} ms`
+                      : ''}
+                    {typeof result.synthesizedBrief.attempts === 'number'
+                      ? ` · ${result.synthesizedBrief.attempts} attempt${result.synthesizedBrief.attempts === 1 ? '' : 's'}`
+                      : ''}
                   </span>
                   <h2 className="font-display text-lg font-bold text-white">
                     {result.synthesizedBrief.headline}
                   </h2>
                 </div>
               </div>
-              <AgentStatusIndicator status={synthesisStatus} isHi={isHi} />
+              <div className="flex items-center gap-2">
+                <AgentStatusIndicator status={synthesisStatus} isHi={isHi} />
+                <button
+                  type="button"
+                  onClick={handleRetrySynthesisOnly}
+                  disabled={running || !snapshot}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-cyan-500/20 border border-cyan-500/40 text-cyan-200 text-xs font-semibold hover:bg-cyan-500/30 disabled:opacity-50"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  {synthesisStatus === 'success' ? 'Re-synthesize' : 'Retry Synthesis'}
+                </button>
+              </div>
             </div>
             <p className="text-sm text-slate-200 leading-relaxed">{result.synthesizedBrief.summary}</p>
             <p className="text-[11px] text-slate-400">{result.provenanceNote}</p>

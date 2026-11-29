@@ -32,6 +32,7 @@ export interface FormattedGeminiError {
   code: string;
   retryAfterSeconds?: number;
   quotaExhausted?: boolean;
+  attempts?: number;
 }
 
 function parseRetryDurationToSeconds(raw: string): number | undefined {
@@ -217,50 +218,132 @@ export function extractRetryAfterSeconds(error: unknown): number | undefined {
 }
 
 export function formatGeminiError(error: unknown): FormattedGeminiError {
-  const errObj = error as { status?: number; statusCode?: number; message?: string };
+  const errObj = error as {
+    status?: number;
+    statusCode?: number;
+    code?: string;
+    message?: string;
+    attempts?: number;
+  };
   const rawMessage = errObj?.message || 'Unknown Gemini API error';
   const status = errObj?.statusCode || errObj?.status || 500;
   const retryAfterSeconds = extractRetryAfterSeconds(error);
+  const attempts = typeof errObj?.attempts === 'number' ? errObj.attempts : undefined;
 
-  if (status === 503 || rawMessage.includes('GEMINI_API_KEY is not configured')) {
+  if (rawMessage.includes('GEMINI_API_KEY is not configured')) {
     return {
       status: 503,
       code: 'API_KEY_MISSING',
-      message: 'Gemini API key is not configured. Add GEMINI_API_KEY in Settings > Secrets.',
+      attempts,
+      message: 'Gemini API key is not configured on the server. AI features require a valid server API key.',
     };
   }
   if (rawMessage.includes('API_KEY_INVALID') || rawMessage.includes('PERMISSION_DENIED') || status === 403) {
     return {
       status: 403,
       code: 'API_KEY_INVALID',
-      message: 'Gemini API key was rejected (403/400). Verify the key in Settings > Secrets.',
+      attempts,
+      message: 'Gemini API key was rejected (403/400). Verify the configured server key.',
     };
   }
   if (rawMessage.includes('RESOURCE_EXHAUSTED') || rawMessage.includes('QUOTA_EXHAUSTED') || status === 429) {
     const waitHint = retryAfterSeconds
       ? ` Upstream suggests waiting ~${retryAfterSeconds}s before retrying.`
-      : ' Wait ~30s before retrying or verify API billing tier.';
+      : ' Wait ~30s before retrying or verify API quota tier.';
     return {
       status: 429,
       code: 'QUOTA_EXHAUSTED',
       retryAfterSeconds,
       quotaExhausted: true,
+      attempts,
       message: `Gemini API rate limit or quota exceeded (429 QUOTA_EXHAUSTED).${waitHint}`,
+    };
+  }
+  if (
+    errObj?.code === 'GEMINI_TIMEOUT' ||
+    status === 504 ||
+    status === 408 ||
+    /timed out|AbortError|ETIMEDOUT/i.test(rawMessage)
+  ) {
+    return {
+      status: 504,
+      code: 'GEMINI_TIMEOUT',
+      retryAfterSeconds: retryAfterSeconds ?? 5,
+      attempts,
+      message: `Gemini request timed out before completing (${attempts ? `${attempts} attempt(s)` : 'timeout'}). Retry when ready.`,
+    };
+  }
+  if (errObj?.code === 'GEMINI_INVALID_JSON' || status === 502) {
+    return {
+      status: 502,
+      code: 'GEMINI_INVALID_RESPONSE',
+      retryAfterSeconds: retryAfterSeconds ?? 3,
+      attempts,
+      message: rawMessage || 'Upstream AI returned an unparseable response.',
     };
   }
   if (rawMessage.includes('NOT_FOUND') || status === 404) {
     return {
       status: 404,
       code: 'MODEL_NOT_FOUND',
+      attempts,
       message: `Requested Gemini model (${GEMINI_MODEL}) was not found.`,
+    };
+  }
+  if (status >= 500 || /INTERNAL|500 Internal Server Error/i.test(rawMessage)) {
+    return {
+      status: typeof status === 'number' && status >= 500 && status < 600 ? status : 500,
+      code: 'GEMINI_SERVER_ERROR',
+      retryAfterSeconds: retryAfterSeconds ?? 4,
+      attempts,
+      message: `Gemini upstream server error (HTTP ${status >= 500 && status < 600 ? status : 500}) after ${attempts ?? 1} attempt(s): ${rawMessage}`,
     };
   }
   return {
     status: typeof status === 'number' && status >= 400 && status < 600 ? status : 500,
     code: 'GEMINI_UPSTREAM_ERROR',
     retryAfterSeconds,
+    attempts,
     message: rawMessage,
   };
+}
+
+export function parseGeminiJsonSafe<T>(rawText: string | undefined, contextLabel = 'Gemini JSON'): T {
+  const cleaned = (rawText ?? '')
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+
+  if (!cleaned) {
+    const err = new Error(`${contextLabel} payload was empty.`) as Error & {
+      statusCode?: number;
+      code?: string;
+    };
+    err.statusCode = 502;
+    err.code = 'GEMINI_INVALID_JSON';
+    throw err;
+  }
+
+  try {
+    return JSON.parse(cleaned) as T;
+  } catch (parseErr) {
+    const firstBrace = cleaned.indexOf('{');
+    const lastBrace = cleaned.lastIndexOf('}');
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+      try {
+        return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1)) as T;
+      } catch {
+        // fall through to structured 502 error
+      }
+    }
+    const err = new Error(
+      `${contextLabel} response was malformed JSON: ${parseErr instanceof Error ? parseErr.message : 'Parse failed'}`
+    ) as Error & { statusCode?: number; code?: string };
+    err.statusCode = 502;
+    err.code = 'GEMINI_INVALID_JSON';
+    throw err;
+  }
 }
 
 // Short-TTL verified-response cache (never caches errors or fake responses)
@@ -303,39 +386,122 @@ export async function runCachedGeminiCall<T>(
   return promise;
 }
 
-export async function withGeminiRetry<T>(fn: () => Promise<T>, maxAttempts = 3): Promise<T> {
+export async function withGeminiTimeout<T>(
+  fn: (signal: AbortSignal) => Promise<T>,
+  timeoutMs = 22_000
+): Promise<T> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      fn(controller.signal),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          const timeoutErr = new Error(
+            `Gemini upstream request timed out after ${Math.round(timeoutMs / 1000)}s.`
+          ) as Error & { statusCode?: number; code?: string };
+          timeoutErr.statusCode = 504;
+          timeoutErr.code = 'GEMINI_TIMEOUT';
+          controller.abort(timeoutErr);
+          reject(timeoutErr);
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+export interface GeminiRetryOptions {
+  maxAttempts?: number;
+  timeoutMs?: number;
+  maxTotalWaitMs?: number;
+  baseDelayMs?: number;
+}
+
+export interface GeminiRetryMeta<T> {
+  value: T;
+  attempts: number;
+  durationMs: number;
+}
+
+function isRetryableGeminiError(err: unknown): { retryable: boolean; isQuota: boolean } {
+  const errObj = err as { status?: number; statusCode?: number; code?: string; message?: string };
+  const status = errObj?.statusCode || errObj?.status;
+  const code = errObj?.code || '';
+  const msg = errObj?.message || '';
+
+  if (
+    status === 400 ||
+    status === 401 ||
+    status === 403 ||
+    status === 404 ||
+    msg.includes('GEMINI_API_KEY is not configured') ||
+    msg.includes('API_KEY_INVALID') ||
+    msg.includes('PERMISSION_DENIED')
+  ) {
+    return { retryable: false, isQuota: false };
+  }
+
+  const isQuota =
+    status === 429 ||
+    msg.includes('429') ||
+    msg.includes('RESOURCE_EXHAUSTED') ||
+    msg.includes('QUOTA_EXHAUSTED');
+
+  const isTransient =
+    isQuota ||
+    status === 500 ||
+    status === 502 ||
+    status === 503 ||
+    status === 504 ||
+    code === 'GEMINI_TIMEOUT' ||
+    code === 'GEMINI_INVALID_JSON' ||
+    /\b(500|502|503|504)\b|UNAVAILABLE|INTERNAL|ECONNRESET|ETIMEDOUT|EAI_AGAIN|fetch failed|AbortError/i.test(
+      msg
+    );
+
+  return { retryable: isTransient, isQuota };
+}
+
+export async function withGeminiRetryMeta<T>(
+  fn: (signal: AbortSignal) => Promise<T>,
+  options: GeminiRetryOptions = {}
+): Promise<GeminiRetryMeta<T>> {
+  const maxAttempts = Math.max(1, Math.min(4, options.maxAttempts ?? 3));
+  const timeoutMs = options.timeoutMs ?? 22_000;
+  const maxTotalWaitMs = options.maxTotalWaitMs ?? 12_000;
+  const baseDelayMs = options.baseDelayMs ?? 1000;
+
+  const overallStart = Date.now();
   let lastError: unknown;
   let totalWaitedMs = 0;
-  const maxTotalWaitMs = 15_000;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
-      return await fn();
+      const value = await withGeminiTimeout(fn, timeoutMs);
+      return {
+        value,
+        attempts: attempt,
+        durationMs: Math.max(1, Date.now() - overallStart),
+      };
     } catch (err) {
       lastError = err;
-      const errObj = err as { status?: number; statusCode?: number; message?: string };
-      const status = errObj?.statusCode || errObj?.status;
-      const msg = errObj?.message || '';
-      const isQuota =
-        status === 429 || msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED') || msg.includes('QUOTA_EXHAUSTED');
-      const isTransient =
-        isQuota ||
-        status === 503 ||
-        msg.includes('503') ||
-        msg.includes('UNAVAILABLE') ||
-        msg.includes('ECONNRESET');
+      if (err && typeof err === 'object') {
+        (err as { attempts?: number }).attempts = attempt;
+      }
 
-      if (!isTransient || attempt === maxAttempts) {
+      const { retryable } = isRetryableGeminiError(err);
+      if (!retryable || attempt === maxAttempts) {
         throw err;
       }
 
       const retryAfterSec = extractRetryAfterSeconds(err);
       const jitter = Math.floor(Math.random() * 350);
-      let delayMs = Math.min(8000, 1500 * Math.pow(2, attempt - 1)) + jitter;
+      let delayMs = Math.min(6000, baseDelayMs * Math.pow(2, attempt - 1)) + jitter;
 
       if (retryAfterSec !== undefined) {
         const requestedMs = retryAfterSec * 1000 + jitter;
-        // If upstream asks us to wait longer than our bounded HTTP budget, fail fast cleanly
         if (requestedMs > maxTotalWaitMs - totalWaitedMs) {
           throw err;
         }
@@ -348,5 +514,18 @@ export async function withGeminiRetry<T>(fn: () => Promise<T>, maxAttempts = 3):
       await new Promise((r) => setTimeout(r, delayMs));
     }
   }
+
   throw lastError;
+}
+
+export async function withGeminiRetry<T>(
+  fn: (signal: AbortSignal) => Promise<T>,
+  maxAttemptsOrOptions: number | GeminiRetryOptions = 3
+): Promise<T> {
+  const opts =
+    typeof maxAttemptsOrOptions === 'number'
+      ? { maxAttempts: maxAttemptsOrOptions }
+      : maxAttemptsOrOptions;
+  const meta = await withGeminiRetryMeta(fn, opts);
+  return meta.value;
 }
